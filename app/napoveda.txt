@@ -1,0 +1,45 @@
+Import karty: postup
+
+Kopie karty z foťáku na cílový disk (klíč "cil" v ~/.config/import-karty/config.json).
+
+Jak na to
+1. Zasuň kartu.
+2. Když je zapnuté automatické otevírání, aplikace se otevře sama a sama ukáže plán. Jinak ji otevři a klikni na „Ukaž plán“.
+3. Plán vypíše, kolik fotek a videí kam půjde, nic nekopíruje.
+4. Když plán sedí, klikni na „Kopírovat“. Kopie běží na pozadí: okno můžeš zavřít, doběhne sama. Když aplikaci otevřeš znovu, ukáže, kde kopie je.
+5. Na konci je dole jedna věta: zeleně „Všechno z karty je na cílovém disku“, červeně co chybí.
+6. Po úspěšné kopii se objeví „Vysunout kartu?“. „Vysunout“ kartu bezpečně vysune (cílový ani chráněný disk nikdy), „Nechat“ ji nechá zasunutou. Když vysunout nejde (třeba je karta otevřená ve Finderu nebo v Lightroomu), napíše proč.
+
+Vysunout kartu kdykoli
+Tlačítko „Vysunout kartu“ nahoře (zkratka Cmd+E) vysune všechny zasunuté karty najednou, i bez kopie.
+Cílový disk, disky z "chranene_disky" ani vnitřní disk nevysune nikdy. Vestavěnou čtečku SD karet ano.
+Když běží kopie nebo plán, je tlačítko šedé.
+
+Po kopii (volitelné, zapíná se v konfiguraci)
+- Lightroom ("lightroom.fronta"): nové fotky a videa se samy přidají do katalogu, bez kopírování, přímo z cílového disku. Potřebuje plugin Import karty v Lightroomu. Když Lightroom běží, do 10 sekund; když neběží, při jeho příštím spuštění. Ručně: Knihovna > Doplňkové moduly > „Import karty: přidat čekající fotky“.
+- Červená složka ("lightroom.cervena_slozka"): značka „k výběru“. Lightroom ji za běhu nastavit nedovolí, proto se nastaví sama, až Lightroom zavřeš. Před tím se udělá záloha katalogu. Složku, která už má jinou barvu, nemění.
+- Karta zakázky ("karty_zakazek"): OK (stav select), nebo oranžově „karta chybí“ či „stav karty neodpovídá“. Karty se jen čtou.
+
+Samo po zasunutí karty
+Aplikace se otevře jen kvůli kartě (disk se složkou DCIM), ne kvůli cílovému disku, NASu ani Time Machine. Pro tutéž kartu jednou, dokud ji nevysuneš. Když běží kopie, neotvírá se. Kopírovat nezačne nikdy sama.
+Zapnout poprvé: v Terminálu "/Applications/Import karty.app/Contents/Resources/auto-otevirani.sh" zapnout. Pak stačí zaškrtávátko „Otevřít samo po zasunutí karty“ v aplikaci.
+
+Pole „od dne“
+Vyplňuje se jen úplně poprvé (prázdná evidence), napiš třeba 15.12. Starší snímky se berou za zpracované.
+
+Kam co jde
+Fotky z času zakázky v kalendáři: do <cil>/<rok>/<datum>_<zakázka>/<…>_TRASH.
+Ostatní (deníček): do složky podle dne, třeba <cil>/2026/2026-12-24.
+Videa: do podsložky VIDEO téhož dne nebo zakázky.
+Do měsíčních složek nesahá.
+
+Pojistky
+Nic nemaže a nic nepřepisuje. Každou kopii porovná s kartou (SHA-256). Co už jednou zkopíroval, příště přeskočí, i když jsi fotku mezitím přejmenoval nebo smazal.
+Dvě kopie najednou nepustí: když jedna běží, tlačítko „Kopírovat“ je šedé.
+Kartu ve foťáku smaž až po záložní kopii.
+
+Když něco nejde
+Průběh každé kopie: ~/Library/Logs/import-karty.log.
+Proč se aplikace (ne)otevřela sama: ~/Library/Logs/import-karty-auto.log.
+Lightroom, červená, karta zakázky: ~/Library/Logs/import-karty-po-kopii.log, plugin: ~/Library/Application Support/Import karty/lr-fronta/plugin.log.
+Když po zasunutí karty v Lightroomu bliká tlačítko Import: to je Lightroom, ne tahle aplikace. Vypni v Lightroomu Předvolby > Obecné > „Zobrazit dialog importu po rozpoznání paměťové karty“.

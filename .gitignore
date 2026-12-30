@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Build output
+build/
+*.app/
+
+# macOS
+.DS_Store
+._*
+
+# Local configuration and secrets: never commit
+config.json
+token.json
+credentials*.json
+.env
+*.lrcat
+*.lrcat-*
+evidence.json
+*.log

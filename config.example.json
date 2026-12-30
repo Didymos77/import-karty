@@ -1,0 +1,27 @@
+{
+  "cil": "/Volumes/PHOTOS/Import",
+  "evidence": "~/Library/Application Support/Import karty/evidence.json",
+  "chranene_disky": ["Macintosh HD", "Recovery", "Backup"],
+  "vynechat_slozky": ["Photos Inbox"],
+  "pred_zacatkem_min": 60,
+  "po_konci_min": 90,
+
+  "kalendar": {
+    "python": "~/google-calendar-venv/bin/python",
+    "token": "~/.config/import-karty/token.json",
+    "zakazky": ["YOUR_PHOTO_CALENDAR_ID@group.calendar.google.com"],
+    "s_klicovym_slovem": ["YOUR_FAMILY_CALENDAR_ID@group.calendar.google.com"],
+    "klicove_slovo": "foceni"
+  },
+
+  "karty_zakazek": "~/Documents/Jobs",
+
+  "lightroom": {
+    "fronta": true,
+    "katalog": "~/Pictures/Lightroom/Work.lrcat",
+    "cervena_slozka": false,
+    "koren_v_katalogu": "/Volumes/PHOTOS/",
+    "zalohy": "~/Pictures/Lightroom/catalog-backups",
+    "zalohy_nahradni": "/Volumes/PHOTOS/_catalog-backups"
+  }
+}
