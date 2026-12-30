@@ -23,7 +23,7 @@ Kam co jde (<cil> = klíč "cil" v konfiguraci, viz ik_config.py):
 Co už bylo importováno, se přeskočí:
   1. evidence (klíč jméno|velikost|čas pořízení),
   2. soubor kdekoli pod <cil>/<rok>/ se stejným jménem a velikostí,
-     nebo (RAW přejmenovaný po výběru) se stejnou velikostí a časem z EXIF.
+     nebo (fotka přejmenovaná po výběru) se stejnou velikostí a časem z EXIF.
      Složky z "vynechat_slozky" se nečtou.
      Při ostré kopii se u takové shody porovná i SHA-256 karta proti disku;
      když obsah nesedí, soubor se kopíruje znovu.
@@ -47,6 +47,8 @@ Použití:
 import argparse
 import collections
 import datetime as dt
+import errno
+import fcntl
 import glob
 import hashlib
 import json
@@ -72,7 +74,10 @@ ZAK_DIR = CFG["karty_zakazek"]
 KAL = CFG["kalendar"] or {}
 FOTO_KALENDARE = list(KAL.get("zakazky") or [])
 KLICOVE_KALENDARE = list(KAL.get("s_klicovym_slovem") or [])
-CARD_GLOB = "/Volumes/*/DCIM/*"
+# IMPORT_KARTY_VOLUMES jen pro test: složka s falešnými kartami, stejný klíč jako v aplikaci.
+VOLUMES = os.environ.get("IMPORT_KARTY_VOLUMES", "/Volumes")
+CARD_GLOB = os.path.join(VOLUMES, "*", "DCIM", "*")
+_ZAMEK_FD = None
 
 RAW_EXT = {".arw", ".dng", ".cr2", ".cr3", ".nef", ".raf", ".orf", ".rw2"}
 FOTO_EXT = RAW_EXT | {".jpg", ".jpeg", ".heic", ".hif"}
@@ -154,12 +159,19 @@ def slova_nazvu(s):
 
 # ---------------------------------------------------------------- čas pořízení
 
-def exif_datum(path):
-    """DateTimeOriginal z TIFF hlavičky (ARW, DNG, NEF, CR2). Bez exiftoolu."""
+def _cas_z_textu(raw):
+    if not raw:
+        return None
     try:
-        with open(path, "rb") as fh:
-            d = fh.read(256 * 1024)
-        if d[:2] not in (b"II", b"MM"):
+        return dt.datetime.strptime(raw.strip()[:19], "%Y:%m:%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def exif_z_tiff(d):
+    """DateTimeOriginal, jinak DateTime, z TIFF bufferu. Offsety jsou od začátku bufferu."""
+    try:
+        if len(d) < 8 or d[:2] not in (b"II", b"MM"):
             return None
         bo = "<" if d[:2] == b"II" else ">"
 
@@ -170,23 +182,306 @@ def exif_datum(path):
             return struct.unpack(bo + "I", d[o:o + 4])[0]
 
         def ifd(o):
-            return {u16(o + 2 + 12 * i): (u32(o + 2 + 12 * i + 4), o + 2 + 12 * i + 8)
-                    for i in range(u16(o))}
+            n = u16(o)
+            if n > 512 or o + 2 + 12 * n > len(d):
+                raise ValueError("IFD")
+            return {u16(o + 2 + 12 * i): (u16(o + 2 + 12 * i + 2), u32(o + 2 + 12 * i + 4),
+                                          o + 2 + 12 * i + 8)
+                    for i in range(n)}
 
         def text(ent):
-            cnt, vo = ent
+            typ, cnt, vo = ent
+            if typ != 2 or cnt < 1 or cnt > 64:
+                return None
             off = vo if cnt <= 4 else u32(vo)
             return d[off:off + cnt].rstrip(b"\0").decode("ascii", "replace")
 
         i0 = ifd(u32(4))
         raw = None
         if 0x8769 in i0:
-            ex = ifd(u32(i0[0x8769][1]))
+            ex = ifd(u32(i0[0x8769][2]))
             if 0x9003 in ex:
                 raw = text(ex[0x9003])
+        if raw is None and 0x9003 in i0:
+            raw = text(i0[0x9003])
         if raw is None and 0x132 in i0:
             raw = text(i0[0x132])
-        return dt.datetime.strptime(raw.strip(), "%Y:%m:%d %H:%M:%S") if raw else None
+        return _cas_z_textu(raw)
+    except (struct.error, ValueError, IndexError, KeyError):
+        return None
+
+
+def _jpeg_tiff(fh):
+    """TIFF z APP1 Exif v JPEG. Čte markery až po SOS, i když je před Exif velký náhled."""
+    if fh.read(2) != b"\xff\xd8":
+        return None
+    while True:
+        b = fh.read(1)
+        if not b:
+            return None
+        if b != b"\xff":
+            continue
+        marker = fh.read(1)
+        while marker == b"\xff":
+            marker = fh.read(1)
+        if not marker or marker in (b"\xd9", b"\xda"):
+            return None
+        if marker in (b"\xd8", b"\x01") or b"\xd0" <= marker <= b"\xd7":
+            continue
+        ln = fh.read(2)
+        if len(ln) < 2:
+            return None
+        seglen = struct.unpack(">H", ln)[0]
+        if seglen < 2:
+            return None
+        data = fh.read(seglen - 2)
+        if len(data) < seglen - 2:
+            return None
+        if marker == b"\xe1" and data.startswith(b"Exif\x00\x00"):
+            return data[6:]
+    return None
+
+
+def _raf_tiff_nebo_cas(path):
+    """RAF: čas je v Exifu vloženého JPEG, offset a délka jsou v hlavičce na 0x54."""
+    with open(path, "rb") as fh:
+        head = fh.read(92)
+        if len(head) < 92 or not head.startswith(b"FUJIFILMCCD-RAW"):
+            return None
+        off, ln = struct.unpack(">II", head[0x54:0x5C])
+        if off < 92 or ln < 4 or ln > 64 * 1024 * 1024:
+            return None
+        fh.seek(off)
+        jpeg = fh.read(ln)
+    if not jpeg.startswith(b"\xff\xd8"):
+        return None
+    import io
+    return exif_z_tiff(_jpeg_tiff(io.BytesIO(jpeg)) or b"")
+
+
+def _boxy(fh, start, end):
+    """ISO BMFF boxy v rozsahu [start, end). Vrací (typ, obsah_od, obsah_do, uuid)."""
+    pos = start
+    while pos + 8 <= end:
+        fh.seek(pos)
+        hdr = fh.read(8)
+        if len(hdr) < 8:
+            return
+        size, typ = struct.unpack(">I4s", hdr)
+        hdrlen = 8
+        if size == 1:
+            ext = fh.read(8)
+            if len(ext) < 8:
+                return
+            size = struct.unpack(">Q", ext)[0]
+            hdrlen = 16
+        elif size == 0:
+            size = end - pos
+        if size < hdrlen or pos + size > end:
+            return
+        uuid = None
+        body = pos + hdrlen
+        if typ == b"uuid":
+            uuid = fh.read(16)
+            if len(uuid) < 16:
+                return
+            body = pos + hdrlen + 16
+        yield typ, body, pos + size, uuid
+        pos += size
+
+
+def _precti(fh, start, end, limit=8 * 1024 * 1024):
+    n = end - start
+    if n <= 0 or n > limit:
+        return b""
+    fh.seek(start)
+    return fh.read(n)
+
+
+def _heif_exif(path):
+    """HEIC/HIF: položka Exif v meta/iinf+iloc, pak TIFF."""
+    with open(path, "rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        konec = fh.tell()
+        meta = None
+        for typ, body, box_end, _ in _boxy(fh, 0, konec):
+            if typ == b"meta":
+                meta = (body + 4, box_end)  # FullBox: verze a příznaky
+                break
+        if not meta:
+            return None
+        iinf = iloc = idat = None
+        for typ, body, box_end, _ in _boxy(fh, meta[0], meta[1]):
+            if typ == b"iinf":
+                iinf = _precti(fh, body, box_end)
+            elif typ == b"iloc":
+                iloc = _precti(fh, body, box_end)
+            elif typ == b"idat":
+                idat = (body, box_end)
+        if not iinf or not iloc:
+            return None
+        exif_id = _heif_exif_id(iinf)
+        if exif_id is None:
+            return None
+        loc = _heif_iloc(iloc, exif_id)
+        if not loc:
+            return None
+        method, offset, length = loc
+        if length < 8 or length > 8 * 1024 * 1024:
+            return None
+        if method == 1 and idat:
+            payload = _precti(fh, idat[0] + offset, idat[0] + offset + length)
+        elif method == 0:
+            payload = _precti(fh, offset, offset + length)
+        else:
+            return None
+        if len(payload) < 8:
+            return None
+        skip = struct.unpack(">I", payload[:4])[0]
+        tiff = payload[4 + skip:]
+        return exif_z_tiff(tiff)
+
+
+def _heif_exif_id(iinf):
+    if len(iinf) < 6:
+        return None
+    version = iinf[0]
+    pos = 4
+    if version == 0:
+        if pos + 2 > len(iinf):
+            return None
+        count = struct.unpack(">H", iinf[pos:pos + 2])[0]
+        pos += 2
+    else:
+        if pos + 4 > len(iinf):
+            return None
+        count = struct.unpack(">I", iinf[pos:pos + 4])[0]
+        pos += 4
+    for _ in range(min(count, 256)):
+        if pos + 8 > len(iinf):
+            return None
+        size, typ = struct.unpack(">I4s", iinf[pos:pos + 8])
+        if size < 8 or pos + size > len(iinf) or typ != b"infe":
+            return None
+        body = iinf[pos + 8:pos + size]
+        if len(body) >= 12 and body[0] >= 2:
+            if body[0] == 2:
+                item_id = struct.unpack(">H", body[4:6])[0]
+                item_type = body[8:12]
+            else:
+                item_id = struct.unpack(">I", body[4:8])[0]
+                item_type = body[10:14]
+            if item_type == b"Exif":
+                return item_id
+        pos += size
+    return None
+
+
+def _heif_iloc(iloc, want_id):
+    if len(iloc) < 8:
+        return None
+    version = iloc[0]
+    offset_size = iloc[4] >> 4
+    length_size = iloc[4] & 0x0F
+    base_size = iloc[5] >> 4
+    index_size = (iloc[5] & 0x0F) if version in (1, 2) else 0
+    pos = 6
+    if version < 2:
+        if pos + 2 > len(iloc):
+            return None
+        count = struct.unpack(">H", iloc[pos:pos + 2])[0]
+        pos += 2
+    else:
+        if pos + 4 > len(iloc):
+            return None
+        count = struct.unpack(">I", iloc[pos:pos + 4])[0]
+        pos += 4
+
+    def uint(p, n):
+        if n == 0:
+            return 0, p
+        if p + n > len(iloc):
+            raise ValueError("iloc")
+        return int.from_bytes(iloc[p:p + n], "big"), p + n
+
+    try:
+        for _ in range(min(count, 256)):
+            if version < 2:
+                item_id, pos = uint(pos, 2)
+            else:
+                item_id, pos = uint(pos, 4)
+            method = 0
+            if version in (1, 2):
+                raw, pos = uint(pos, 2)
+                method = raw & 0x0F
+            _dref, pos = uint(pos, 2)
+            base, pos = uint(pos, base_size)
+            extent_count, pos = uint(pos, 2)
+            if extent_count < 1:
+                continue
+            # bereme první extent; Exif položka bývá v jednom kuse
+            if index_size:
+                _, pos = uint(pos, index_size)
+            extent_off, pos = uint(pos, offset_size)
+            extent_len, pos = uint(pos, length_size)
+            for _e in range(extent_count - 1):
+                if index_size:
+                    _, pos = uint(pos, index_size)
+                _, pos = uint(pos, offset_size)
+                _, pos = uint(pos, length_size)
+            if item_id == want_id:
+                return method, base + extent_off, extent_len
+    except ValueError:
+        return None
+    return None
+
+
+def _cr3_exif(path):
+    """CR3: DateTimeOriginal je v moov/uuid CMT2, záloha DateTime v CMT1."""
+    canon = bytes.fromhex("85c0b687820f11e08111f4ce462b6a48")
+    with open(path, "rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        konec = fh.tell()
+        moov = None
+        for typ, body, box_end, _ in _boxy(fh, 0, konec):
+            if typ == b"moov":
+                moov = (body, box_end)
+                break
+        if not moov:
+            return None
+        cmt = {}
+        for typ, body, box_end, uuid in _boxy(fh, moov[0], moov[1]):
+            if typ != b"uuid" or uuid != canon:
+                continue
+            for inner, ibody, iend, _ in _boxy(fh, body, box_end):
+                if inner in (b"CMT1", b"CMT2"):
+                    cmt[inner] = _precti(fh, ibody, iend, limit=1024 * 1024)
+        for key in (b"CMT2", b"CMT1"):
+            t = exif_z_tiff(cmt.get(key) or b"")
+            if t:
+                return t
+    return None
+
+
+def exif_datum(path):
+    """DateTimeOriginal z fotky. TIFF RAW, JPEG, RAF, HEIC/HIF, CR3. Bez exiftoolu."""
+    try:
+        with open(path, "rb") as fh:
+            magie = fh.read(16)
+        if magie[:2] in (b"II", b"MM"):
+            with open(path, "rb") as fh:
+                return exif_z_tiff(fh.read(1024 * 1024))
+        if magie[:2] == b"\xff\xd8":
+            with open(path, "rb") as fh:
+                return exif_z_tiff(_jpeg_tiff(fh) or b"")
+        if magie.startswith(b"FUJIFILMCCD-RAW"):
+            return _raf_tiff_nebo_cas(path)
+        if magie[4:8] == b"ftyp":
+            brand = magie[8:12]
+            if brand in (b"crx ", b"CRX "):
+                return _cr3_exif(path)
+            return _heif_exif(path)
+        return None
     except (OSError, struct.error, ValueError, IndexError, KeyError):
         return None
 
@@ -581,6 +876,9 @@ def main():
             except ValueError:
                 sys.exit("Datum „{}“ nerozumím. Napiš třeba 15.12. Nic jsem nekopíroval.".format(args.od))
 
+    if args.kopirovat:
+        vezmi_zamek_kopie()
+
     if not os.path.isdir(WIP_ROOT):
         sys.exit("CHYBA: cíl {} neexistuje. Je disk připojený? (konfigurace: {})".format(
             WIP_ROOT, CFG["_soubor"] or "výchozí, bez config.json"))
@@ -645,7 +943,7 @@ def main():
             nove_evidence[k] = {"zdroj": "od " + args.od, "kdy": dt.date.today().isoformat()}
         else:
             hit = jmena.get((nfc(s["jmeno"]).lower(), s["size"]))
-            if hit is None and os.path.splitext(s["jmeno"])[1].lower() in RAW_EXT:
+            if hit is None and os.path.splitext(s["jmeno"])[1].lower() in FOTO_EXT:
                 for p in velikosti.get(s["size"], []):
                     if p not in exif_cache:
                         exif_cache[p] = exif_datum(p)
@@ -798,6 +1096,28 @@ def main():
             msg += "Běh byl omezený na dny {}, zbytek karty jsem nekontroloval.".format(
                 ", ".join(args.den))
         print(msg.strip())
+        sys.exit(1)
+
+
+def vezmi_zamek_kopie():
+    """Výhradní zámek ostré kopie. Drží ho proces až do konce, i při pádu se uvolní."""
+    global _ZAMEK_FD
+    slozka = os.path.dirname(EVIDENCE) or "."
+    os.makedirs(slozka, exist_ok=True)
+    cesta = os.path.join(slozka, "kopie.lock")
+    fd = open(cesta, "a+")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:
+        fd.close()
+        if e.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+            sys.exit("Kopie už běží, druhou nespouštím. Nic jsem nekopíroval.")
+        raise
+    fd.seek(0)
+    fd.truncate()
+    fd.write("{}\n".format(os.getpid()))
+    fd.flush()
+    _ZAMEK_FD = fd
 
 
 if __name__ == "__main__":

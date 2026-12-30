@@ -85,7 +85,9 @@ day folder); add `--bez-kalendare` to copy anyway.
 
 - copy only, `.part` file + SHA-256 compare before the final name appears,
 - an existing file is never overwritten,
-- two copies can never run at once (lock),
+- two copies can never run at once (lock in the importer, also for a CLI copy),
+- a copy that did not verify every file exits with a non-zero status,
+- capture time comes from EXIF in TIFF RAW, JPEG, RAF, HEIC/HIF and CR3; file mtime is only the fallback,
 - the app only runs the script; no network calls except the optional calendar read,
 - no language model or telemetry.
 

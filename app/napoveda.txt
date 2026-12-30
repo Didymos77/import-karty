@@ -35,7 +35,8 @@ Do měsíčních složek nesahá.
 
 Pojistky
 Nic nemaže a nic nepřepisuje. Každou kopii porovná s kartou (SHA-256). Co už jednou zkopíroval, příště přeskočí, i když jsi fotku mezitím přejmenoval nebo smazal.
-Dvě kopie najednou nepustí: když jedna běží, tlačítko „Kopírovat“ je šedé.
+Dvě kopie najednou nepustí: zámek drží samotný import, i když ho pustíš z Terminálu. Když jedna běží, tlačítko „Kopírovat“ je šedé.
+Čas snímku bere z EXIF (RAW, JPEG, RAF, HEIC, CR3). Když čas v souboru není, použije čas souboru a v plánu to napíše.
 Kartu ve foťáku smaž až po záložní kopii.
 
 Když něco nejde
