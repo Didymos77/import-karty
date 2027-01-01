@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""karta-pripojena.py: po zasunutí paměťové karty otevře aplikaci Import karty s náhledem.
+"""karta-pripojena.py: po zasunutí paměťové karty otevře aplikaci Import karty.
 
 Spouští ho launchd agent `org.importkarty.auto` (StartOnMount = při každém připojení
 jakéhokoli svazku; instaluje `auto-otevirani.sh zapnout`). Skript sám rozhodne, jestli
@@ -7,8 +7,11 @@ přibyla KARTA:
   - svazek přímo v /Volumes se složkou DCIM v kořeni,
   - ne svazek cíle, ne chráněný disk z konfigurace, ne pevný interní disk,
     ne svazek na stejném fyzickém disku jako cíl, síťové svazky ne (diskutil je nezná).
-Když přibyla karta, kterou ještě neviděl, zapíše požadavek na náhled a otevře aplikaci.
-Aplikace pak sama pustí „Ukaž plán“ (nic nekopíruje). Kopii spouští vždy jen člověk tlačítkem.
+Když přibyla karta, kterou ještě neviděl, zapíše požadavek a otevře aplikaci. Aplikace pak
+sama pustí „Ukaž plán“ (nic nekopíruje, výchozí), nebo s "auto_import": true rovnou kopii
+(spust-kopii.sh --auto) a zbytek dokončí auto-import.py.
+Známé omezení (2.0.2): karta zasunutá, zatímco běží kopie jiné karty, se zapíše jako viděná
+a sama se po doběhnutí nezkopíruje; je nutné ji vysunout a zasunout znovu.
 
 Neotevírá:
   - když nepřibyla žádná nová karta (mount Time Machine, NASu, cílového disku ...),
@@ -167,7 +170,8 @@ def jeden_sken():
     if r.returncode != 0:
         log("CHYBA: aplikace se neotevřela ({}): {}".format(r.returncode, (r.stderr or "").strip()))
         return 1
-    log("nová karta {}, otevřena aplikace s náhledem".format(jmena))
+    log("nová karta {}, otevřena aplikace{}".format(
+        jmena, " (kopie a import samy)" if CFG.get("auto_import") else " s náhledem"))
     return 0
 
 

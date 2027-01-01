@@ -8,6 +8,10 @@
 # Výstup: ~/Library/Logs/import-karty.log (každý běh = blok „=== START“ ... „=== KONEC … kód N“).
 # Kód: 0 kopie spuštěna, 3 kopie už běží, 1 nespustila se.
 # Po úspěšném konci (kód 0) pustí po-kopii.py zpracuj (volitelně Lightroom, karta zakázky, červená).
+# 2.0: `spust-kopii.sh --auto` = kopie spuštěná sama po zasunutí karty ("auto_import": true).
+# Řádek START dostane značku [auto] (aplikace se pak neptá „Vysunout kartu?“) a po konci běhu,
+# úspěšném i neúspěšném, se odpojeně pustí auto-import.py dokonci: vysunutí karty, volitelně
+# Lightroom, ověření počtu, volba Zavřít / Prohlížet, červená, jedna věta. Zámek kopie se tím nedrží.
 # Proměnné IMPORT_KARTY_SKRIPT / _LOG / _VZOR / _PYTHON pro test nebo jiné umístění.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -25,6 +29,11 @@ if [ -z "$PY" ]; then
   done
 fi
 
+if [ "${1:-}" = "--auto" ]; then
+  shift
+  export IMPORT_KARTY_AUTO=1
+fi
+
 if [ "${1:-}" = "--uvnitr" ]; then
   shift
   # shlock: atomický zámek s PID, mrtvý PID pozná sám (nic se nemusí mazat)
@@ -32,7 +41,7 @@ if [ "${1:-}" = "--uvnitr" ]; then
     echo "=== $(date '+%Y-%m-%d %H:%M:%S') druhé spuštění odmítnuto, kopie už běží" >> "$LOG"
     exit 3
   fi
-  echo "=== START $(date '+%Y-%m-%d %H:%M:%S') import-karty.py --kopirovat $*" >> "$LOG"
+  echo "=== START $(date '+%Y-%m-%d %H:%M:%S') import-karty.py --kopirovat $*${IMPORT_KARTY_AUTO:+ [auto]}" >> "$LOG"
   /usr/bin/caffeinate -ims "$PY" -u "$SKRIPT" --kopirovat "$@" >> "$LOG" 2>&1 < /dev/null
   rc=$?
   echo "=== KONEC $(date '+%Y-%m-%d %H:%M:%S') kód $rc" >> "$LOG"
@@ -42,6 +51,13 @@ if [ "${1:-}" = "--uvnitr" ]; then
   if [ $rc -eq 0 ] && [ -z "${IMPORT_KARTY_PO_KOPII_VYPNOUT:-}" ]; then
     PO="${IMPORT_KARTY_PO_KOPII:-$HERE/po-kopii.py}"
     "$PY" "$PO" zpracuj >> "${IMPORT_KARTY_PO_LOG:-$HOME/Library/Logs/import-karty-po-kopii.log}" 2>&1 < /dev/null
+  fi
+  # 2.0: automatický import dokončí odpojený auto-import.py (tady by držel zámek kopie
+  # i desítky minut, než Lightroom přidá fotky a zavře se).
+  if [ -n "${IMPORT_KARTY_AUTO:-}" ]; then
+    AI="${IMPORT_KARTY_AUTO_IMPORT:-$HERE/auto-import.py}"
+    nohup /usr/bin/perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$PY" "$AI" dokonci \
+      >> "${IMPORT_KARTY_AUTO_LOG2:-$HOME/Library/Logs/import-karty-auto-import.log}" 2>&1 < /dev/null &
   fi
   exit $rc
 fi

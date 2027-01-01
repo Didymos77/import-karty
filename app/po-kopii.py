@@ -318,6 +318,11 @@ def barvy():
     try:
         for slozka, v in cekaji.items():
             fid = najdi_slozku(con, slozka)
+            if fid is None and not os.path.isdir(slozka) and os.path.isdir(WIP):
+                # 2.0.2: složku uživatel mezi importem a zavřením Lightroomu vyprázdnil (fotky
+                # přesunul nebo smazal). Čekat na ni nemá smysl, hlídač by katalog četl 24 h dokola.
+                v["stav"], v["kdy"] = "slozka_zmizela", dt.datetime.now().isoformat(timespec="seconds")
+                continue
             if fid is None:
                 v["stav"] = "ceka_na_import"
                 continue
@@ -438,6 +443,8 @@ def veta_barvy(slozka, v):
         return "{}: složka už má barvu {}, červenou nenastavuji.".format(jm, v.get("pozn", ""))
     if s == "ceka_na_import":
         return "{}: červená počká, až Lightroom složku přidá do katalogu.".format(jm)
+    if s == "slozka_zmizela":
+        return "{}: složka už na disku není (fotky jsi v Lightroomu přesunul nebo smazal), červenou nenastavuji.".format(jm)
     if s == "ceka_na_lr":
         return ("{}: červená se nastaví po zavření Lightroomu (za běhu do katalogu zapisovat "
                 "nejde, Lightroom to SDK neumí).").format(jm)

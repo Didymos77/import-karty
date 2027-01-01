@@ -72,7 +72,8 @@ ZAK_DIR = CFG["karty_zakazek"]
 KAL = CFG["kalendar"] or {}
 FOTO_KALENDARE = list(KAL.get("zakazky") or [])
 KLICOVE_KALENDARE = list(KAL.get("s_klicovym_slovem") or [])
-CARD_GLOB = "/Volumes/*/DCIM/*"
+# IMPORT_KARTY_VOLUMES jen pro test v sandboxu (disk image mimo /Volumes), jako v ostatních skriptech
+CARD_GLOB = os.environ.get("IMPORT_KARTY_VOLUMES", "/Volumes").rstrip("/") + "/*/DCIM/*"
 
 RAW_EXT = {".arw", ".dng", ".cr2", ".cr3", ".nef", ".raf", ".orf", ".rw2"}
 FOTO_EXT = RAW_EXT | {".jpg", ".jpeg", ".heic", ".hif"}

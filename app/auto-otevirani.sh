@@ -1,5 +1,6 @@
 #!/bin/bash
-# auto-otevirani.sh: vypínač „otevřít Import karty samo po zasunutí karty“.
+# auto-otevirani.sh: vypínač „otevřít Import karty samo po zasunutí karty“ (s "auto_import": true
+# aplikace pak rovnou kopíruje, jinak jen ukáže plán).
 #   auto-otevirani.sh stav       # zapnuto/vypnuto, agent načtený?, poslední řádky logu
 #   auto-otevirani.sh vypnout    # agent zůstane, jen nic neotevírá (stejné jako přepínač v aplikaci)
 #   auto-otevirani.sh zapnout    # zapne; při prvním použití nainstaluje launchd agent
@@ -23,7 +24,7 @@ plist() {
   cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Import karty: po zasunutí karty otevře aplikaci s náhledem. Generuje auto-otevirani.sh. -->
+<!-- Import karty: po zasunutí karty otevře aplikaci. Generuje auto-otevirani.sh. -->
 <plist version="1.0">
 <dict>
   <key>Label</key><string>$LABEL</string>

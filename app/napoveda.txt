@@ -1,45 +1,66 @@
-Import karty: postup
+Import karty 2.0.2: postup
 
 Kopie karty z foťáku na cílový disk (klíč "cil" v ~/.config/import-karty/config.json).
+Po každé změně konfigurace aplikaci zavři a otevři znovu.
 
-Jak na to
+Ručně (výchozí)
 1. Zasuň kartu.
 2. Když je zapnuté automatické otevírání, aplikace se otevře sama a sama ukáže plán. Jinak ji otevři a klikni na „Ukaž plán“.
 3. Plán vypíše, kolik fotek a videí kam půjde, nic nekopíruje.
-4. Když plán sedí, klikni na „Kopírovat“. Kopie běží na pozadí: okno můžeš zavřít, doběhne sama. Když aplikaci otevřeš znovu, ukáže, kde kopie je.
+4. Když plán sedí, klikni na „Kopírovat“. Kopie běží na pozadí: okno můžeš zavřít, doběhne sama.
 5. Na konci je dole jedna věta: zeleně „Všechno z karty je na cílovém disku“, červeně co chybí.
-6. Po úspěšné kopii se objeví „Vysunout kartu?“. „Vysunout“ kartu bezpečně vysune (cílový ani chráněný disk nikdy), „Nechat“ ji nechá zasunutou. Když vysunout nejde (třeba je karta otevřená ve Finderu nebo v Lightroomu), napíše proč.
+6. Po úspěšné kopii se objeví „Vysunout kartu?“. „Vysunout“ kartu bezpečně vysune, „Nechat“ ji nechá zasunutou.
+
+Všechno samo po zasunutí karty ("auto_import": true)
+Zapnutí: v konfiguraci "auto_import": true, jednou v Terminálu "/Applications/Import karty.app/Contents/Resources/auto-otevirani.sh" zapnout a v aplikaci zaškrtnuté „Po zasunutí karty všechno samo“.
+Co se stane, když zasuneš kartu:
+1. Aplikace se otevře a rovnou kopíruje, bez tlačítka. Každý soubor porovná s kartou (SHA-256).
+2. Když kopie nesedí, červená věta a karta zůstane zasunutá. Dál se nic neděje.
+3. Když na kartě nic nového není, zelená věta „nic nového“ a karta zůstane zasunutá (vysuneš ji tlačítkem).
+4. Jinak kartu hned vysune. Fotky jsou ověřené na cílovém disku.
+5. Bez Lightroomu ("lightroom.fronta": false) tady import končí: „Hotovo: … zkopírováno a ověřeno proti kartě, karta vysunuta.“
+6. S Lightroomem: když neběží, spustí ho na pozadí (s katalogem z "lightroom.katalog"); když běží, použije ho.
+7. Plugin Import karty fotky přidá do katalogu na místě. Aplikace ověří, že přidaných je stejně jako zkopírovaných.
+8. Když Lightroom spustil import, okno vyskočí dopředu a zeptá se: „Zavřít Lightroom“, nebo „Prohlížet fotky“. Bez odpovědi se nic nezavírá.
+   „Prohlížet fotky“ dá Lightroom dopředu a v okně nechá „Zavřít Lightroom“ na později.
+9. Po zavření Lightroomu: červená složka (jen když je "lightroom.cervena_slozka" zapnutá) a nezávislá kontrola katalogu. Pak jedna věta: zeleně „Hotovo“, nebo červeně „Nesedí: …“ a oznámení.
+
+Pojistky automatického importu
+- Lightroom, který běžel už před zasunutím karty (nebo jsi ho pustil během kopie), se nikdy nezavírá. Kontrola proběhne, až ho zavřeš ty.
+- Zavírá se jen Lightroom, který spustil import, a jen ten se stejným číslem procesu. Zavírá se normálním Quit (i s dialogem zálohy katalogu), bez Apple Events a bez násilného ukončení.
+- Fotky, které mezi importem a zavřením Lightroomu v Lightroomu přesuneš nebo smažeš, nejsou chyba importu. Chybou je jen soubor, který na disku je a v katalogu ne.
+- Katalog se čte jen po zavření Lightroomu a jen pro čtení.
+- Karta bez nových fotek se nevysouvá.
+
+Tlačítka Lr a Lr deep ("lightroom.tlacitka": true)
+„Lr“ spustí Lightroom Classic a do jeho zavření slušně zavře aplikace z "lightroom.pozastavit". „Lr deep“ navíc zavře "lightroom.pozastavit_deep".
+Po zavření Lightroomu se zavřené aplikace spustí znovu skrytě (všechny, nebo jen ty z "lightroom.obnovit").
+Bez seznamů tlačítka jen spustí Lightroom. Aplikace, která zavření odmítne (třeba čeká na uložení), běží dál.
 
 Vysunout kartu kdykoli
-Tlačítko „Vysunout kartu“ nahoře (zkratka Cmd+E) vysune všechny zasunuté karty najednou, i bez kopie.
+Tlačítko „Vysunout kartu“ (Cmd+E) vysune všechny zasunuté karty najednou, i bez kopie.
 Cílový disk, disky z "chranene_disky" ani vnitřní disk nevysune nikdy. Vestavěnou čtečku SD karet ano.
-Když běží kopie nebo plán, je tlačítko šedé.
-
-Po kopii (volitelné, zapíná se v konfiguraci)
-- Lightroom ("lightroom.fronta"): nové fotky a videa se samy přidají do katalogu, bez kopírování, přímo z cílového disku. Potřebuje plugin Import karty v Lightroomu. Když Lightroom běží, do 10 sekund; když neběží, při jeho příštím spuštění. Ručně: Knihovna > Doplňkové moduly > „Import karty: přidat čekající fotky“.
-- Červená složka ("lightroom.cervena_slozka"): značka „k výběru“. Lightroom ji za běhu nastavit nedovolí, proto se nastaví sama, až Lightroom zavřeš. Před tím se udělá záloha katalogu. Složku, která už má jinou barvu, nemění.
-- Karta zakázky ("karty_zakazek"): OK (stav select), nebo oranžově „karta chybí“ či „stav karty neodpovídá“. Karty se jen čtou.
-
-Samo po zasunutí karty
-Aplikace se otevře jen kvůli kartě (disk se složkou DCIM), ne kvůli cílovému disku, NASu ani Time Machine. Pro tutéž kartu jednou, dokud ji nevysuneš. Když běží kopie, neotvírá se. Kopírovat nezačne nikdy sama.
-Zapnout poprvé: v Terminálu "/Applications/Import karty.app/Contents/Resources/auto-otevirani.sh" zapnout. Pak stačí zaškrtávátko „Otevřít samo po zasunutí karty“ v aplikaci.
+Když běží kopie nebo automat po kopii, je šedé. Když kartu vysunul automat, okno píše „Karta už je vysunutá, můžeš ji vytáhnout.“
 
 Pole „od dne“
 Vyplňuje se jen úplně poprvé (prázdná evidence), napiš třeba 15.12. Starší snímky se berou za zpracované.
+Automatický import první běh bez „od dne“ odmítne: první kartu zkopíruj ručně.
 
 Kam co jde
 Fotky z času zakázky v kalendáři: do <cil>/<rok>/<datum>_<zakázka>/<…>_TRASH.
 Ostatní (deníček): do složky podle dne, třeba <cil>/2026/2026-12-24.
 Videa: do podsložky VIDEO téhož dne nebo zakázky.
-Do měsíčních složek nesahá.
 
-Pojistky
-Nic nemaže a nic nepřepisuje. Každou kopii porovná s kartou (SHA-256). Co už jednou zkopíroval, příště přeskočí, i když jsi fotku mezitím přejmenoval nebo smazal.
-Dvě kopie najednou nepustí: když jedna běží, tlačítko „Kopírovat“ je šedé.
-Kartu ve foťáku smaž až po záložní kopii.
+Známá omezení
+- Druhá karta zasunutá během kopie první se zatím sama nezkopíruje. Po doběhnutí ji vysuň a zasuň znovu. (Dvě karty zasunuté do 5 sekund od sebe se zkopírují spolu.)
+- Po prvním buildu (a po každém buildu s podpisem ad hoc) se macOS zeptá na přístup k „Vyměnitelným svazkům“. Potvrď. S podpisovou identitou z app/vytvor-podpis.sh se ptá jen jednou.
+- „Prohlížet fotky“ nechá Lightroom otevřený, importovanou složku v něm ale sám nevybere.
 
 Když něco nejde
 Průběh každé kopie: ~/Library/Logs/import-karty.log.
+Automatický import: ~/Library/Logs/import-karty-auto-import.log, stav ~/Library/Application Support/Import karty/auto-import.txt.
 Proč se aplikace (ne)otevřela sama: ~/Library/Logs/import-karty-auto.log.
 Lightroom, červená, karta zakázky: ~/Library/Logs/import-karty-po-kopii.log, plugin: ~/Library/Application Support/Import karty/lr-fronta/plugin.log.
-Když po zasunutí karty v Lightroomu bliká tlačítko Import: to je Lightroom, ne tahle aplikace. Vypni v Lightroomu Předvolby > Obecné > „Zobrazit dialog importu po rozpoznání paměťové karty“.
+Tlačítka Lr / Lr deep: ~/Library/Logs/import-karty-lr.log.
+Když po zasunutí karty v Lightroomu bliká tlačítko Import nebo se otevře jeho dialog importu: to je Lightroom, ne tahle aplikace. Vypni v Lightroomu Předvolby > Obecné > „Zobrazit dialog importu po rozpoznání paměťové karty“.
+Když Lightroom po přidání fotek pípne nebo zahraje zvuk: Předvolby > Obecné > zvuk po dokončení importu nastav na „Žádný zvuk“.

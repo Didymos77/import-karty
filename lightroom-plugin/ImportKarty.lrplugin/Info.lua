@@ -14,5 +14,5 @@ return {
 	LrForceInitPlugin = true,
 	LrInitPlugin = 'Init.lua',
 	LrShutdownPlugin = 'Konec.lua',
-	VERSION = { major = 1, minor = 4, revision = 0 },
+	VERSION = { major = 2, minor = 0, revision = 2 },
 }

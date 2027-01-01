@@ -1,4 +1,4 @@
-// ImportKarty.swift: Mac aplikace „Import karty“, jen obal nad import-karty.py.
+// ImportKarty.swift: Mac aplikace „Import karty“ 2.0, jen obal nad skripty.
 //
 // Logika a pojistky (jen kopie, SHA-256, evidence, kalendář, první běh vyžaduje --od)
 // jsou VÝHRADNĚ ve skriptu. Aplikace jen spouští:
@@ -19,6 +19,18 @@
 // kontrola karty zakázky, červená složka). Aplikace jen čte <auto>/po-kopii.txt a výsledek
 // pluginu <auto>/lr-fronta/<fronta>.vysledek a ukáže je pod výslednou větou.
 // Tlačítko „Vysunout kartu“: kdykoli mimo kopii a plán, se stejnou ochranou disků.
+// 2.0 (volitelné, konfigurace):
+//   · "auto_import": true -> požadavek z karta-pripojena.py pustí rovnou KOPII (spust-kopii.sh
+//     --auto), ne plán. Zbytek (vysunutí, Lightroom, ověření počtu, červená) dělá odpojeně
+//     auto-import.py, aplikace jen čte <auto>/auto-import.txt a ukáže jeho větu a kroky.
+//     U běhu se značkou [auto] se neptá „Vysunout kartu?“ (vysouvá auto-import.py).
+//   · Po ověření počtu (stav=volba) dvě tlačítka „Zavřít Lightroom“ a „Prohlížet fotky“.
+//     Aplikace jen zapíše volbu do <auto>/auto-volba.txt; zavírá auto-import.py přes lr-zavri
+//     (terminate, bez Apple Events, jen Lightroom, který spustil import). Bez odpovědi nic.
+//     Při volbě okno jednou vyskočí dopředu i nad Lightroom na celé obrazovce; po „Prohlížet
+//     fotky“ zůstane „Zavřít Lightroom“ (nabidka=zavrit) a Lightroom přijde dopředu.
+//   · "lightroom.tlacitka": true -> nahoře „Lr“ a „Lr deep“ (lr-spust.py lr|deep: spustí
+//     Lightroom Classic a slušně zavře aplikace z "lightroom.pozastavit" / "_deep").
 // Žádný jazykový model, žádné volání ven.
 // Build: build.sh (swiftc, bez Xcode projektu).
 
@@ -73,6 +85,19 @@ enum Cesty {
     static var frontaDir: String { autoDir + "/lr-fronta" }
     // Stejná doména jako v auto-otevirani.sh a karta-pripojena.py
     static let predvolby = UserDefaults(suiteName: env["IMPORT_KARTY_DOMENA"] ?? "org.importkarty.app") ?? .standard
+    // 2.0
+    static var autoStav: String { autoDir + "/auto-import.txt" }
+    static var autoVolba: String { autoDir + "/auto-volba.txt" }
+    static var lrPauza: String { autoDir + "/lr-pauza.json" }
+    static let lrSpust = env["IMPORT_KARTY_LR_SPUST_PY"] ?? scripts + "/lr-spust.py"
+    static let lrId = env["IMPORT_KARTY_LR_ID"] ?? "com.adobe.LightroomClassicCC7"
+    // bez kotvy $: Lightroom může běžet s parametry
+    static let lrVzor = env["IMPORT_KARTY_LR_VZOR"] ?? "Adobe Lightroom Classic.app/Contents/MacOS/Adobe Lightroom Classic"
+    static var lrKonfig: [String: Any] { (konfig["lightroom"] as? [String: Any]) ?? [:] }
+    static let autoImport: Bool = env["IMPORT_KARTY_TEST_AUTOIMPORT"] == "1" || (konfig["auto_import"] as? Bool) == true
+    static let lrTlacitka: Bool = env["IMPORT_KARTY_TEST_TLACITKA"] == "1" || (lrKonfig["tlacitka"] as? Bool) == true
+    static var pozastavit: [String] { (lrKonfig["pozastavit"] as? [String]) ?? [] }
+    static var pozastavitDeep: [String] { (lrKonfig["pozastavit_deep"] as? [String]) ?? [] }
 }
 
 /// Dotaz na vysunutí pro jeden doběhlý běh.
@@ -134,6 +159,11 @@ enum Vysouvac {
         for k in karty {
             let jmeno = (k as NSString).lastPathComponent
             if let duvod = proc_ne(k) {
+                // karta zmizela mezi seznamem a vysunutím (vysunul ji automat): není chyba
+                if duvod == "není připojená nebo nemá DCIM" && !FileManager.default.fileExists(atPath: k) {
+                    radky.append("\(jmeno): už je vysunutá, můžeš ji vytáhnout.")
+                    continue
+                }
                 radky.append("\(jmeno): nešlo vysunout, \(duvod).")
                 chyba = true
                 continue
@@ -198,6 +228,21 @@ final class Model: ObservableObject {
     @Published var kartyTed: [String] = []         // zasunuté karty pro tlačítko „Vysunout kartu“
     @Published var zamekKopie = false               // běží kopie (pgrep nebo zámek spust-kopii.sh)
     @Published var poKopii: [(String, Bool)] = []   // řádky pod výslednou větou, Bool = upozornění
+    @Published var autoKroky: [String] = []         // 2.0: kroky automatického importu
+    @Published var autoBezi = false                 // auto-import.py ještě pracuje
+    @Published var autoVolba = false                // čeká se na „Zavřít Lightroom“ / „Prohlížet fotky“
+    @Published var volbaOdeslana = false
+    @Published var nabidkaZavrit = false            // po „Prohlížet fotky“ jde Lightroom pořád zavřít
+    @Published var autoVysunuto = ""                // krok „… vysunuta“ zobrazeného [auto] běhu
+    @Published var lrInfo = ""                      // „Lightroom běží, režim Lr deep“ / výsledek tlačítka
+    @Published var lrSpousti = false
+    private var dopreduId = ""                      // běh, u kterého okno už jednou vyskočilo
+    private var testVolbaHotovo = ""
+    private var testZavritHotovo = ""
+    private var testAutoHlaseno = ""
+    private var kopieCeka = false                   // karta přišla během plánu: kopii pustit po něm
+    private var lrTik = 0
+    private var posledniVolba = ""
     private var aktualniStart = ""                  // řádek „=== START“ zobrazeného běhu
     private var planZnovu = false   // požadavek přišel během plánu (druhá karta): pustit plán ještě jednou
     private var logZmena: Date?
@@ -241,6 +286,9 @@ final class Model: ObservableObject {
         obnovKarty()
         if rezim == .kopie { nactiLog() }
         nactiPoKopii()
+        nactiAuto()
+        lrTik += 1
+        if Cesty.lrTlacitka && lrTik % 2 == 0 && !lrSpousti { obnovLrInfo() }
         zkontrolujKonecBehu()
         zkontrolujPozadavek()
         if rezim == .nic && kopieBezi && vysledek.isEmpty {
@@ -277,6 +325,13 @@ final class Model: ObservableObject {
                 if let s = String(data: zbytek, encoding: .utf8) { self.vystup += s }
                 self.planBezi = false
                 self.nastavVysledek(text: self.vystup, kod: rc)
+                if self.kopieCeka {
+                    self.kopieCeka = false
+                    self.planZnovu = false
+                    self.autoInfo = "Zasunutá karta: kopíruji sama, pak vysunutí."
+                    self.kopiruj(auto: true)
+                    return
+                }
                 if self.planZnovu {
                     self.planZnovu = false
                     self.autoInfo = "Plán znovu, i s další zasunutou kartou. Nic se nekopíruje."
@@ -291,13 +346,13 @@ final class Model: ObservableObject {
         }
     }
 
-    func kopiruj() {
+    func kopiruj(auto: Bool = false) {
         guard !kopieBezi else { return }
         rezim = .kopie
-        vystup = "Spouštím kopii na pozadí ...\n"
+        vystup = auto ? "Zasunutá karta: spouštím kopii sama ...\n" : "Spouštím kopii na pozadí ...\n"
         vysledek = ""
         chyba = false
-        let args = odArgs
+        let args = (auto ? ["--auto"] : []) + odArgs
         Task.detached {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/bash")
@@ -346,6 +401,8 @@ final class Model: ObservableObject {
         let blok = Array(radky[start...])
         guard let konec = blok.last(where: { $0.hasPrefix("=== KONEC") }) else { return }  // ještě běží
         let id = radky[start]
+        // automatický běh vysouvá kartu sám (auto-import.py), dotaz by jen mátl
+        if id.contains("[auto]") { zapamatujPtano(id); return }
         let ptano = (try? String(contentsOfFile: Cesty.ptano, encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if ptano == id { return }  // k tomuhle běhu už dotaz byl
@@ -370,7 +427,8 @@ final class Model: ObservableObject {
         }
     }
 
-    /// Požadavek na náhled od karta-pripojena.py (zasunutá karta). Jen „Ukaž plán“, nikdy kopie.
+    /// Požadavek od karta-pripojena.py (zasunutá karta). Výchozí jen „Ukaž plán“;
+    /// s "auto_import": true rovnou kopie (--auto).
     func zkontrolujPozadavek() {
         let attrs = try? FileManager.default.attributesOfItem(atPath: Cesty.pozadavek)
         guard let cas = attrs?[.modificationDate] as? Date else { return }
@@ -383,12 +441,25 @@ final class Model: ObservableObject {
         // starý požadavek (aplikace dlouho neběžela) nespouštět, karta už nemusí být zasunutá
         if Date().timeIntervalSince(cas) > 600 { return }
         if kopieBezi {
-            autoInfo = "Zasunutá karta: plán se nespustil, protože běží kopie."
+            autoInfo = Cesty.autoImport
+                ? "Zasunutá karta: běží kopie jiné karty, tuhle zatím nekopíruji. Po doběhnutí ji vysuň a zasuň znovu."
+                : "Zasunutá karta: plán se nespustil, protože běží kopie."
             return
         }
         if planBezi {
-            planZnovu = true
-            autoInfo = "Přibyla další karta, plán se po doběhnutí pustí znovu i s ní."
+            if Cesty.autoImport {
+                kopieCeka = true
+                autoInfo = "Zasunutá karta: kopie se pustí sama, jakmile doběhne plán."
+            } else {
+                planZnovu = true
+                autoInfo = "Přibyla další karta, plán se po doběhnutí pustí znovu i s ní."
+            }
+            return
+        }
+        if Cesty.autoImport {
+            autoInfo = "Zasunutá karta: kopíruji sama, pak ověření a vysunutí. Nemusíš nic dělat."
+            kopiruj(auto: true)
+            if Cesty.env["IMPORT_KARTY_TEST_AKCE"] != nil { print("AUTO: kopie spuštěna"); fflush(stdout) }
             return
         }
         autoInfo = "Otevřeno samo po zasunutí karty. Ukazuji plán, nic se nekopíruje. Kopii pustíš tlačítkem „Kopírovat“."
@@ -410,7 +481,7 @@ final class Model: ObservableObject {
     /// Tlačítko „Vysunout kartu“: všechny zasunuté karty, kdykoli mimo kopii a plán.
     func vysunVse() {
         obnovKarty()
-        guard !zamekKopie, !planBezi, !vysouvaSe else { return }
+        guard !zamekKopie, !planBezi, !vysouvaSe, !autoBezi else { return }
         dotaz = nil
         let karty = kartyTed
         if karty.isEmpty {
@@ -504,14 +575,172 @@ final class Model: ObservableObject {
             lr = String(veta.dropFirst("veta=".count))
         }
         var nove: [(String, Bool)] = []
-        if !lr.isEmpty { nove.append((lr, lr.contains("nevzal") || lr.contains("chybí") || lr.contains("spadlo"))) }
+        // u automatického běhu Lightroom a červenou hlásí věta auto-importu, tady jen karta zakázky
+        let auto = aktualniStart.contains("[auto]")
+        if !lr.isEmpty && !auto { nove.append((lr, lr.contains("nevzal") || lr.contains("chybí") || lr.contains("spadlo"))) }
         for k in karty { nove.append((k, !k.contains(" OK, "))) }
-        for b in barvy { nove.append((b, b.contains("nepovedl") || b.contains("selhal"))) }
+        if !auto { for b in barvy { nove.append((b, b.contains("nepovedl") || b.contains("selhal"))) } }
         if nove.map({ $0.0 }) != poKopii.map({ $0.0 }) {
             poKopii = nove
             // Jen pro test v sandboxu: co by se ukázalo pod výslednou větou.
             if Cesty.env["IMPORT_KARTY_TEST_PO_KOPII"] != nil {
                 print("PO_KOPII:\n" + nove.map { ($0.1 ? "! " : "  ") + $0.0 }.joined(separator: "\n")); fflush(stdout)
+            }
+        }
+    }
+
+    /// 2.0: věta automatického importu (auto-import.py) k zobrazenému běhu má přednost před
+    /// poslední větou kopie. stav: bezi (ještě pracuje), ok / ceka (zeleně), chyba (červeně).
+    func nactiAuto() {
+        let auto = rezim == .kopie && aktualniStart.contains("[auto]")
+        guard auto, let s = try? String(contentsOfFile: Cesty.autoStav, encoding: .utf8) else {
+            if !autoKroky.isEmpty { autoKroky = [] }
+            if autoBezi { autoBezi = false }
+            if autoVolba { autoVolba = false }
+            if nabidkaZavrit { nabidkaZavrit = false }
+            if !autoVysunuto.isEmpty { autoVysunuto = "" }
+            return
+        }
+        var id = "", stav = "", veta = "", nabidka = ""
+        var kroky: [String] = []
+        for r in s.components(separatedBy: "\n") {
+            guard let i = r.firstIndex(of: "=") else { continue }
+            let k = String(r[..<i]), v = String(r[r.index(after: i)...])
+            switch k {
+            case "id": id = v
+            case "stav": stav = v
+            case "veta": veta = v
+            case "krok": kroky.append(v)
+            case "nabidka": nabidka = v
+            default: break
+            }
+        }
+        guard id == aktualniStart else {
+            // kopie doběhla, auto-import se teprve rozbíhá
+            if !autoKroky.isEmpty { autoKroky = [] }
+            if !kopieBezi && vystup.contains("=== KONEC") && !chyba {
+                vysledek = "Kopie je hotová, pokračuji: vysunutí karty a Lightroom ..."
+                autoBezi = true
+            }
+            return
+        }
+        if kroky != autoKroky { autoKroky = kroky }
+        autoBezi = stav == "bezi"
+        let volbaTed = stav == "volba"
+        let zavritTed = stav == "ceka" && nabidka == "zavrit"
+        if volbaTed != autoVolba { autoVolba = volbaTed }
+        if zavritTed != nabidkaZavrit { nabidkaZavrit = zavritTed }
+        // odeslaná volba platí, dokud ji hlídač nepromítne do stavu (volba -> ceka, ceka -> bezi)
+        if volbaOdeslana && ((!volbaTed && !zavritTed) || (zavritTed && posledniVolba == "prohlizet")) {
+            volbaOdeslana = false
+        }
+        let vys = kroky.first(where: { $0.contains(": vysunuta") || $0.contains(": už není zasunutá") }) ?? ""
+        if vys != autoVysunuto { autoVysunuto = vys }
+        // okno volby dopředu, jednou na běh (i nad Lightroom na celé obrazovce)
+        if volbaTed && dopreduId != id {
+            dopreduId = id
+            Model.oknoDopredu()
+        }
+        // Jen pro test v sandboxu (bez asistenčního přístupu nejde klikat zvenku).
+        if volbaTed, let t = Cesty.env["IMPORT_KARTY_TEST_VOLBA"], testVolbaHotovo != id {
+            testVolbaHotovo = id
+            print("VOLBA_NABIDNUTA: \(veta)"); fflush(stdout)
+            zvol(String(t.split(separator: ",").first ?? ""))
+        }
+        if zavritTed, let t = Cesty.env["IMPORT_KARTY_TEST_VOLBA"], t.hasSuffix(",zavrit"), testZavritHotovo != id {
+            testZavritHotovo = id
+            print("ZAVRIT_NABIDNUTO: \(veta)"); fflush(stdout)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.zvol("zavrit") }
+        }
+        if stav == "bezi" {
+            vysledek = "Pracuji: " + (kroky.last ?? "...")
+            chyba = false
+        } else {
+            vysledek = veta
+            chyba = stav == "chyba"
+        }
+        if Cesty.env["IMPORT_KARTY_TEST_AUTO"] != nil && stav != "bezi" && testAutoHlaseno != veta {
+            testAutoHlaseno = veta
+            print("AUTO_VETA: \(stav): \(veta)\n" + kroky.map { "  " + $0 }.joined(separator: "\n")
+                  + "\n  [nabidka=\(nabidka) vysunuto=\(autoVysunuto.isEmpty ? "ne" : "ano") tlacitkoVysunout="
+                  + (autoBezi || kartyTed.isEmpty ? "sede" : "aktivni") + "]"); fflush(stdout)
+        }
+    }
+
+    /// Volba po importu. Jen zápis souboru (atomicky, se zpětným čtením);
+    /// zavírá auto-import.py (lr-zavri, jen Lightroom, který spustil import).
+    func zvol(_ v: String) {
+        guard autoVolba || (nabidkaZavrit && v == "zavrit"), !volbaOdeslana,
+              v == "zavrit" || v == "prohlizet" else { return }
+        let text = "id=\(aktualniStart)\nvolba=\(v)\n"
+        do {
+            try text.write(toFile: Cesty.autoVolba, atomically: true, encoding: .utf8)
+        } catch {
+            vysledek = "Volbu se nepodařilo zapsat (\(error.localizedDescription)). Lightroom zavři sám."
+            chyba = true
+            return
+        }
+        guard (try? String(contentsOfFile: Cesty.autoVolba, encoding: .utf8)) == text else {
+            vysledek = "Volba se nezapsala (zpětné čtení nesedí). Lightroom zavři sám."
+            chyba = true
+            return
+        }
+        volbaOdeslana = true
+        posledniVolba = v
+        vysledek = v == "zavrit" ? "Zavírám Lightroom ..." : "Lightroom nechávám otevřený."
+        chyba = false
+        if v == "prohlizet" { Model.lightroomDopredu() }
+    }
+
+    /// Okno aplikace dopředu i na ploše Lightroomu na celé obrazovce.
+    /// moveToActiveSpace + fullScreenAuxiliary: okno přijde tam, kde uživatel je, místo přepnutí plochy.
+    static func oknoDopredu() {
+        if Cesty.env["IMPORT_KARTY_TEST_VOLBA"] != nil || Cesty.env["IMPORT_KARTY_TEST_AUTO"] != nil {
+            print("DOPREDU: okno"); fflush(stdout)
+        }
+        if Cesty.env["IMPORT_KARTY_TEST_BEZ_OKNA"] != nil { return }   // jen test v sandboxu
+        NSApp.activate(ignoringOtherApps: true)
+        for w in NSApp.windows where w.canBecomeMain {
+            w.collectionBehavior.insert([.moveToActiveSpace, .fullScreenAuxiliary])
+            w.makeKeyAndOrderFront(nil)
+            w.orderFrontRegardless()
+        }
+    }
+
+    /// „Prohlížet fotky“ dá Lightroom Classic dopředu (jen aktivace, žádný Apple Event).
+    static func lightroomDopredu() {
+        let a = NSRunningApplication.runningApplications(withBundleIdentifier: Cesty.lrId).first
+        if Cesty.env["IMPORT_KARTY_TEST_VOLBA"] != nil { print("DOPREDU: Lightroom \(a != nil)"); fflush(stdout) }
+        a?.activate()
+    }
+
+    /// Stav Lightroomu pro řádek u tlačítek Lr / Lr deep (pgrep + <auto>/lr-pauza.json).
+    func obnovLrInfo() {
+        let (rc, _) = Vysouvac.spust("/usr/bin/pgrep", ["-f", Cesty.lrVzor])
+        var t = "Lightroom neběží."
+        if rc == 0 {
+            var r = ""
+            if let d = FileManager.default.contents(atPath: Cesty.lrPauza),
+               let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                r = (j["rezim"] as? String) ?? ""
+            }
+            t = r == "deep" ? "Lightroom běží, režim Lr deep." : (r == "lr" ? "Lightroom běží, režim Lr." : "Lightroom běží.")
+        }
+        if t != lrInfo { lrInfo = t }
+    }
+
+    /// Tlačítka Lr a Lr deep: lr-spust.py odpojeně od hlavního vlákna (Lightroom startuje i desítky sekund).
+    func spustLr(_ r: String) {
+        guard Cesty.lrTlacitka, !lrSpousti else { return }
+        lrSpousti = true
+        lrInfo = r == "deep" ? "Spouštím Lightroom, režim Lr deep ..." : "Spouštím Lightroom, režim Lr ..."
+        Task.detached {
+            let (rc, out) = Vysouvac.spust(Cesty.python, [Cesty.lrSpust, r])
+            let t = out.trimmingCharacters(in: .whitespacesAndNewlines)
+            await MainActor.run {
+                self.lrSpousti = false
+                self.lrInfo = rc == 0 ? (t.isEmpty ? "Lightroom běží." : t) : "Lightroom se nespustil: \(t)"
+                if Cesty.env["IMPORT_KARTY_TEST_LR"] != nil { print("LR: kód \(rc) \(self.lrInfo)"); fflush(stdout) }
             }
         }
     }
@@ -560,6 +789,27 @@ struct ImportView: View {
     @AppStorage("autoOtevirat", store: Cesty.predvolby) var autoOtevirat = true
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // 2.0, volitelné ("lightroom.tlacitka"): Lightroom jedním tlačítkem
+            if Cesty.lrTlacitka {
+                HStack(spacing: 12) {
+                    Button("Lr") { m.spustLr("lr") }
+                        .controlSize(.large)
+                        .keyboardShortcut("l")
+                        .disabled(m.lrSpousti)
+                        .help(Cesty.pozastavit.isEmpty ? "Spustí Lightroom Classic."
+                              : "Spustí Lightroom Classic a do jeho zavření pozastaví: " + Cesty.pozastavit.joined(separator: ", "))
+                    Button("Lr deep") { m.spustLr("deep") }
+                        .controlSize(.large)
+                        .keyboardShortcut("d")
+                        .disabled(m.lrSpousti || Cesty.pozastavitDeep.isEmpty)
+                        .help(Cesty.pozastavitDeep.isEmpty ? "V konfiguraci není lightroom.pozastavit_deep, Lr deep nemá co navíc zavřít."
+                              : "Jako Lr a navíc pozastaví: " + Cesty.pozastavitDeep.joined(separator: ", "))
+                    if m.lrSpousti { ProgressView().controlSize(.small) }
+                    Text(m.lrInfo).foregroundStyle(.secondary)
+                    Spacer()
+                }
+                Divider()
+            }
             HStack(spacing: 12) {
                 Button("Ukaž plán") { m.ukazPlan() }
                     .disabled(m.planBezi || m.kopieBezi)  // plán uprostřed kopie by mátl
@@ -571,31 +821,42 @@ struct ImportView: View {
                 TextField("jen poprvé, např. 15.12.", text: $m.od)
                     .frame(width: 180)
                 Button(m.kartyTed.count > 1 ? "Vysunout karty" : "Vysunout kartu") { m.vysunVse() }
-                    .disabled(m.zamekKopie || m.planBezi || m.vysouvaSe || m.kartyTed.isEmpty)
+                    .disabled(m.zamekKopie || m.planBezi || m.vysouvaSe || m.autoBezi || m.kartyTed.isEmpty)
                     .keyboardShortcut("e")
                     .help(m.zamekKopie ? "Běží kopie, vysunout půjde po jejím konci."
-                          : (m.kartyTed.isEmpty ? "Žádná karta není zasunutá." : "Bezpečně vysune zasunuté karty (cílový ani jiný chráněný disk nikdy)."))
+                          : (m.autoBezi ? "Kartu vysune automat sám, hned po kopii."
+                          : (m.kartyTed.isEmpty ? (m.autoVysunuto.isEmpty ? "Žádná karta není zasunutá." : "Karta už je vysunutá, můžeš ji vytáhnout.")
+                             : "Bezpečně vysune zasunuté karty (cílový ani jiný chráněný disk nikdy).")))
                 Spacer()
                 if m.planBezi || m.kopieBezi { ProgressView().controlSize(.small) }
                 Text(m.kopieBezi ? "kopie běží" : (m.planBezi ? "plán běží" : ""))
                     .foregroundStyle(.secondary)
             }
             HStack {
-                Toggle("Otevřít samo po zasunutí karty (jen plán, kopii pouštíš ty)", isOn: $autoOtevirat)
+                Toggle(Cesty.autoImport ? "Po zasunutí karty všechno samo (kopie, ověření, vysunutí)"
+                       : "Otevřít samo po zasunutí karty (jen plán, kopii pouštíš ty)", isOn: $autoOtevirat)
                     .toggleStyle(.checkbox)
                 Spacer()
             }
             if m.kartyTed.isEmpty && !m.vysouvaSe {
-                Text("Žádná karta není zasunutá.").foregroundStyle(.secondary)
-            } else if m.zamekKopie {
-                Text("Vysunout kartu půjde, až kopie doběhne.").foregroundStyle(.secondary)
+                // po automatickém vysunutí jasně, že kartu jde vytáhnout (ne „nešlo vysunout“)
+                if m.autoVysunuto.contains(": vysunuta") {
+                    Text("Karta už je vysunutá (automaticky po kopii), můžeš ji vytáhnout.")
+                        .font(.headline).foregroundStyle(.green)
+                } else {
+                    Text("Žádná karta není zasunutá.").foregroundStyle(.secondary)
+                }
+            } else if m.zamekKopie || m.autoBezi {
+                Text(m.zamekKopie ? "Vysunout kartu půjde, až kopie doběhne." : "Kartu vysune automat sám, hned po kopii.")
+                    .foregroundStyle(.secondary)
             }
             if !m.autoInfo.isEmpty {
                 Text(m.autoInfo).foregroundStyle(.secondary)
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    Text(m.vystup.isEmpty ? "Zasuň kartu a klikni na „Ukaž plán“." : m.vystup)
+                    Text(m.vystup.isEmpty ? (Cesty.autoImport ? "Zasuň kartu. Kopie, ověření i vysunutí proběhnou samy."
+                                             : "Zasuň kartu a klikni na „Ukaž plán“.") : m.vystup)
                         .font(.system(.body, design: .monospaced))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -606,11 +867,52 @@ struct ImportView: View {
                 .onChange(of: m.vystup) { _, _ in proxy.scrollTo("konec", anchor: .bottom) }
             }
             if !m.vysledek.isEmpty {
-                Text(m.vysledek)
-                    .font(.headline)
-                    .foregroundStyle(m.chyba ? .red : .green)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    if m.autoBezi { ProgressView().controlSize(.small) }
+                    Text(m.vysledek)
+                        .font(.headline)
+                        .foregroundStyle(m.autoBezi ? Color.primary : (m.chyba ? Color.red : Color.green))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            // 2.0: volba po importu. Bez odpovědi se nic nezavírá.
+            if m.nabidkaZavrit {
+                HStack(spacing: 12) {
+                    Text("Prohlížíš fotky. Až budeš hotový, zavři Lightroom tady (pak kontrola katalogu).")
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Zavřít Lightroom") { m.zvol("zavrit") }
+                        .disabled(m.volbaOdeslana)
+                        .help("Zavře Lightroom normálně (i s dialogem zálohy katalogu), pak kontrola katalogu.")
+                }
+                .padding(10)
+                .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+            }
+            if m.autoVolba {
+                HStack(spacing: 12) {
+                    Text("Import sedí. Co s Lightroomem?").font(.headline)
+                    Spacer()
+                    Button("Prohlížet fotky") { m.zvol("prohlizet") }
+                        .disabled(m.volbaOdeslana)
+                        .help("Lightroom zůstane otevřený. Kontrola katalogu proběhne sama, až ho zavřeš.")
+                    Button("Zavřít Lightroom") { m.zvol("zavrit") }
+                        .disabled(m.volbaOdeslana)
+                        .keyboardShortcut(.defaultAction)
+                        .help("Zavře Lightroom normálně (i s dialogem zálohy katalogu), pak kontrola katalogu.")
+                }
+                .padding(10)
+                .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+            }
+            // kroky automatického importu (co se stalo, po řádku)
+            if !m.autoKroky.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(m.autoKroky.enumerated()), id: \.offset) { _, k in
+                        Text("· " + k).foregroundStyle(.secondary).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             // Po kopii: Lightroom, karta zakázky, červená složka (po-kopii.py + plugin Import karty)
             if !m.poKopii.isEmpty {
@@ -675,13 +977,15 @@ struct Hlavni: View {
             NapovedaView().tabItem { Text("Nápověda") }.tag(1)
         }
         .padding(8)
-        .frame(minWidth: 820, minHeight: 520)
+        .frame(minWidth: 900, minHeight: 520)
         .onAppear {
             // Jen pro test v sandboxu (bez asistenčního přístupu nejde klikat zvenku).
             switch Cesty.env["IMPORT_KARTY_TEST_AKCE"] {
             case "plan": m.od = "15.12."; m.ukazPlan()
             case "kopie": m.od = "15.12."; m.kopiruj()
             case "napoveda": zalozka = 1
+            case "lr": m.spustLr("lr")
+            case "lrdeep": m.spustLr("deep")
             default: break
             }
             switch Cesty.env["IMPORT_KARTY_TEST_VYSUNOUT_VSE"] {

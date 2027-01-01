@@ -55,11 +55,18 @@ function F.nacti(cesta)
 	return q
 end
 
-local function zapisVysledek(fronta, stav, veta)
+-- 2.0: .vysledek nese i čísla (celkem, pridano, uz_bylo, chybi, chyby), aby auto-import.py
+-- ověřil počet přidaných proti zkopírovaným strojově, ne čtením věty. Věta zůstává stejná.
+local function zapisVysledek(fronta, stav, veta, pocty)
 	local cil = string.gsub(fronta, '%.fronta$', '.vysledek')
 	local f = io.open(cil .. '.tmp', 'w')
 	if not f then return end
 	f:write('stav=' .. stav .. '\nveta=' .. veta .. '\ncas=' .. ted() .. '\n')
+	if pocty then
+		for _, k in ipairs({ 'celkem', 'pridano', 'uz_bylo', 'chybi', 'chyby' }) do
+			f:write(k .. '=' .. tostring(pocty[k] or 0) .. '\n')
+		end
+	end
 	f:close()
 	-- Lightroom os.rename nemá: přes LrFileUtils.
 	-- move neumí přepsat existující cíl, proto starý výsledek nejdřív smazat.
@@ -71,7 +78,8 @@ end
 function F.zpracujJednu(fronta)
 	local q = F.nacti(fronta)
 	if not q or #q.soubory == 0 then
-		zapisVysledek(fronta, 'hotovo', 'Lightroom: ve frontě nebyly žádné soubory.')
+		zapisVysledek(fronta, 'hotovo', 'Lightroom: ve frontě nebyly žádné soubory.',
+			{ celkem = 0, pridano = 0, uz_bylo = 0, chybi = 0, chyby = 0 })
 		LrFileUtils.move(fronta, string.gsub(fronta, '%.fronta$', '.zpracovano'))
 		return true
 	end
@@ -132,7 +140,8 @@ function F.zpracujJednu(fronta)
 	veta = veta .. ' (bez kopírování).'
 	if chybi > 0 then veta = veta .. ' Na disku chybí ' .. soubory(chybi) .. '.' end
 	if chyby > 0 then veta = veta .. ' Lightroom nevzal ' .. soubory(chyby) .. ', první: ' .. prvniChyba end
-	zapisVysledek(fronta, (chyby > 0 or chybi > 0) and 'chyba' or 'hotovo', veta)
+	zapisVysledek(fronta, (chyby > 0 or chybi > 0) and 'chyba' or 'hotovo', veta,
+		{ celkem = #q.soubory, pridano = pridano, uz_bylo = uzBylo, chybi = chybi, chyby = chyby })
 	LrFileUtils.move(fronta, string.gsub(fronta, '%.fronta$', '.zpracovano'))
 	F.log(jmeno(fronta) .. ': ' .. veta)
 	return true

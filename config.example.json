@@ -6,6 +6,8 @@
   "pred_zacatkem_min": 60,
   "po_konci_min": 90,
 
+  "auto_import": false,
+
   "kalendar": {
     "python": "~/google-calendar-venv/bin/python",
     "token": "~/.config/import-karty/token.json",
@@ -22,6 +24,11 @@
     "cervena_slozka": false,
     "koren_v_katalogu": "/Volumes/PHOTOS/",
     "zalohy": "~/Pictures/Lightroom/catalog-backups",
-    "zalohy_nahradni": "/Volumes/PHOTOS/_catalog-backups"
+    "zalohy_nahradni": "/Volumes/PHOTOS/_catalog-backups",
+
+    "tlacitka": true,
+    "pozastavit": ["com.example.cloud-sync"],
+    "pozastavit_deep": ["com.example.chat", "com.example.notes"],
+    "obnovit": ["com.example.cloud-sync"]
   }
 }

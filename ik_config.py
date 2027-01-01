@@ -5,8 +5,10 @@ Config file (JSON), first one found wins:
   2. ~/.config/import-karty/config.json
 Without a config file the defaults below apply. Template: config.example.json.
 
-Every optional integration (Google Calendar, job notes, Lightroom) is OFF by default,
-so the importer works as a plain "copy card into day folders" tool out of the box.
+Every optional integration (Google Calendar, job notes, Lightroom, automatic import,
+Lr / Lr deep buttons) is OFF by default, so the importer works as a plain "copy card into
+day folders" tool out of the box. Nothing here names a particular app, disk or person:
+lists of apps to pause and disks to protect come only from the user's config file.
 """
 import json
 import os
@@ -26,6 +28,9 @@ VYCHOZI = {
     "chranene_disky": ["Macintosh HD", "Recovery"],
     # Složky přímo v <cil>/<rok>/, které se při hledání „už importováno“ nečtou.
     "vynechat_slozky": [],
+    # 2.0: zasunutá karta = kopie bez tlačítka, ověření, (volitelně) Lightroom, vysunutí.
+    # false = po zasunutí karty jen plán (jako 1.x), kopii pouští člověk tlačítkem.
+    "auto_import": False,
     # Časové okno zakázky z kalendáře v minutách.
     "pred_zacatkem_min": 60,
     "po_konci_min": 90,
@@ -41,6 +46,16 @@ VYCHOZI = {
         "koren_v_katalogu": None,
         "zalohy": None,
         "zalohy_nahradni": None,
+        # 2.0: tlačítka „Lr“ a „Lr deep“ nahoře v aplikaci (spustí Lightroom Classic).
+        "tlacitka": False,
+        # Bundle id aplikací, které se při „Lr“ (a při automatickém importu) slušně zavřou
+        # (Quit, žádný kill) a po zavření Lightroomu se zase spustí. Výchozí: nic.
+        "pozastavit": [],
+        # Navíc k „pozastavit“ jen u tlačítka „Lr deep“. Výchozí: nic.
+        "pozastavit_deep": [],
+        # Které zavřené aplikace po zavření Lightroomu znovu spustit (skrytě).
+        # None = všechny, které se zavřely; [] = žádnou.
+        "obnovit": None,
     },
 }
 
