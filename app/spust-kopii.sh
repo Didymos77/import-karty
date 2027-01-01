@@ -6,7 +6,7 @@
 # Logiku ani pojistky kopie neobsahuje, ty jsou jen v import-karty.py.
 # Použití: spust-kopii.sh [--od 15.12.]
 # Výstup: ~/Library/Logs/import-karty.log (každý běh = blok „=== START“ ... „=== KONEC … kód N“).
-# Kód: 0 kopie spuštěna, 3 kopie už běží, 1 nespustila se.
+# Kód: 0 kopie spuštěna, 3 kopie nebo kontrola karty už běží, 1 nespustila se.
 # Po úspěšném konci (kód 0) pustí po-kopii.py zpracuj (volitelně Lightroom, karta zakázky, červená).
 # 2.0: `spust-kopii.sh --auto` = kopie spuštěná sama po zasunutí karty ("auto_import": true).
 # Řádek START dostane značku [auto] (aplikace se pak neptá „Vysunout kartu?“) a po konci běhu,
@@ -62,6 +62,11 @@ if [ "${1:-}" = "--uvnitr" ]; then
   exit $rc
 fi
 
+# 2.1: kontrola zdraví karty (kontrola-karty.py) čte tutéž kartu; souběh by zpomalil obojí
+if /usr/bin/pgrep -f "${IMPORT_KARTY_VZOR_KONTROLA:-kontrola-karty.py zkontroluj}" >/dev/null 2>&1; then
+  echo "Běží kontrola karty, kopii nespouštím. Pusť ji, až kontrola doběhne (obvykle do minuty)."
+  exit 3
+fi
 if /usr/bin/pgrep -f "$VZOR" >/dev/null 2>&1; then
   echo "Kopie už běží, druhou nespouštím. Průběh je v aplikaci Import karty (log $LOG)."
   exit 3

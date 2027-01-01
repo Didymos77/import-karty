@@ -527,11 +527,11 @@ def dokonci():
     fronta_zapnuta = PK.LR_FRONTA
     soubory = fronta_soubory(fronta) if (fronta and fronta_zapnuta) else []
 
-    # 2. nic nového: kartu NEvysouvat (známou kartu člověk zasouvá z nějakého důvodu,
-    # vysune ji tlačítkem Vysunout kartu)
+    # 2. nic nového: kartu NEvysouvat. Známou kartu člověk zasouvá hlavně kvůli „Zkontrolovat
+    # kartu“ (2.1, potřebuje kartu zasunutou), vysune ji tlačítkem Vysunout kartu.
     if not n and not soubory:
-        veta = ("Hotovo: nic nového, všechno z karty už na cílovém disku bylo. Karta zůstává zasunutá, "
-                "vysuneš ji tlačítkem Vysunout kartu.")
+        veta = ("Hotovo: nic nového, všechno z karty už na cílovém disku bylo. Karta zůstává zasunutá "
+                "(třeba pro Zkontrolovat kartu), vysuneš ji tlačítkem Vysunout kartu.")
         st.konec("ok", veta)
         oznam(veta, False)
         return 0
@@ -774,6 +774,28 @@ def check():
     sw = open(os.path.join(HERE, "ImportKarty.swift"), encoding="utf-8").read()
     if 'CFG["chranene_disky"]' not in kp or '"chranene_disky"' not in sw or 'CFG["chranene_disky"]' not in telo:
         chyby.append("chráněné disky musí číst karta-pripojena.py, auto-import.py i aplikace z konfigurace")
+    # 2.1: kontrola karty. Karta bez nového obsahu zůstává zasunutá (kvůli kontrole), kontrolu
+    # pouští jen aplikace (tlačítko), kopie se s ní nesmí potkat, chráněné disky z konfigurace.
+    nic = telo[telo.find("if not n and not soubory:"):]
+    nic = nic[:nic.find("return 0")]
+    if not nic or "vysun(" in nic or "zůstává zasunutá" not in nic:
+        chyby.append("karta bez nového obsahu se nesmí vysunout (zůstává kvůli Zkontrolovat kartu)")
+    kk = open(os.path.join(HERE, "kontrola-karty.py"), encoding="utf-8").read()
+    if 'CFG["chranene_disky"]' not in kk or "SVAZEK_CILE" not in kk:
+        chyby.append("kontrola-karty.py musí brát chráněné disky a svazek cíle z konfigurace")
+    if ik_config.VYCHOZI.get("kontrola_karty", {}).get("vzorku", 0) <= 0:
+        chyby.append("ik_config: kontrola_karty.vzorku musí být kladné")
+    for jm in ("auto-import.py", "po-kopii.py", "karta-pripojena.py", "lr-spust.py", "spust-kopii.sh",
+               "auto-otevirani.sh"):
+        t = telo if jm == "auto-import.py" else open(os.path.join(HERE, jm), encoding="utf-8").read()
+        t = "\n".join(r for r in t.split("\n") if "pgrep" not in r)   # hlídání běžící kontroly smí
+        if re.search(r"kontrola-karty\.py[\"']?\s*,?\s*[\"']?zkontroluj", t):
+            chyby.append("{} spouští kontrolu karty (smí jen aplikace, tlačítkem)".format(jm))
+    sk = open(os.path.join(HERE, "spust-kopii.sh"), encoding="utf-8").read()
+    if 'pgrep -f "${IMPORT_KARTY_VZOR_KONTROLA:-kontrola-karty.py zkontroluj}"' not in sk:
+        chyby.append("spust-kopii.sh musí odmítnout kopii, když běží kontrola karty")
+    if "Cesty.kontrola, \"zkontroluj\"" not in sw or 'keyboardShortcut("t")' not in sw:
+        chyby.append("aplikace musí mít tlačítko Zkontrolovat kartu (Cmd+T)")
     for c in chyby:
         print("BRÁNA: " + c)
     print("brána auto-import: {}".format("OK" if not chyby else "NEPROŠLA"))

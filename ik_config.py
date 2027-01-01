@@ -6,7 +6,7 @@ Config file (JSON), first one found wins:
 Without a config file the defaults below apply. Template: config.example.json.
 
 Every optional integration (Google Calendar, job notes, Lightroom, automatic import,
-Lr / Lr deep buttons) is OFF by default, so the importer works as a plain "copy card into
+Lr / Lr deep buttons) is OFF by default (the manual, read-only card check button is on), so the importer works as a plain "copy card into
 day folders" tool out of the box. Nothing here names a particular app, disk or person:
 lists of apps to pause and disks to protect come only from the user's config file.
 """
@@ -38,6 +38,15 @@ VYCHOZI = {
     "kalendar": None,
     # Volitelné: složka s Markdown kartami zakázek (front matter shoot_date, name, status).
     "karty_zakazek": None,
+    # 2.1: kontrola zdraví karty (tlačítko „Zkontrolovat kartu“, Cmd+T). Jen čte, spouští se
+    # jen ručně. Vzorek úseků rozesetých po celé kartě, ne čtení celé karty.
+    "kontrola_karty": {
+        "tlacitko": True,        # false = tlačítko v aplikaci skryté
+        "vzorku": 640,           # kolik míst přečíst
+        "delka_kib": 512,        # délka jednoho místa (640 x 512 KiB = 320 MiB)
+        "limit_cteni_s": 300,    # karta, která vzorek nepřečte za tuto dobu, se hlásí k vyřazení
+        "max_karta_gb": 2200,    # větší zařízení se za kartu nepovažuje
+    },
     # Volitelné: Lightroom Classic (fronta pro plugin, červená složka).
     "lightroom": {
         "fronta": False,
@@ -74,8 +83,8 @@ def nacti():
             for k, v in uziv.items():
                 if k.startswith("_"):
                     continue
-                if k == "lightroom" and isinstance(v, dict):
-                    cfg["lightroom"].update(v)
+                if k in ("lightroom", "kontrola_karty") and isinstance(v, dict):
+                    cfg[k].update(v)
                 else:
                     cfg[k] = v
             cfg["_soubor"] = p

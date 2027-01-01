@@ -1,7 +1,7 @@
 #!/bin/bash
 # build.sh: postaví „Import karty.app“ (bez Xcode projektu, jen swiftc z Command Line Tools).
 # Skripty (import-karty.py, ik_config.py, spust-kopii.sh, po-kopii.py, karta-pripojena.py,
-# auto-otevirani.sh, auto-import.py, lr-spust.py) se zkopírují do Contents/Resources,
+# auto-otevirani.sh, auto-import.py, lr-spust.py, kontrola-karty.py) se zkopírují do Contents/Resources,
 # pomocníci lr-zavri a zavri-aplikace (Swift) do Contents/MacOS. Aplikace je pak samostatná.
 # Podpis: stálá lokální identita (výchozí název „Import karty local signing“, jiný přes
 # IMPORT_KARTY_PODPIS; založí ji app/vytvor-podpis.sh). Bez ní ad hoc podpis s varováním:
@@ -30,6 +30,8 @@ fi
 # s immutable, a nic volitelného (automatický import, tlačítka, seznamy aplikací) není
 # výchozí zapnuté ani natvrdo v kódu. Když neprojde, build skončí.
 "$PY" "$HERE/auto-import.py" --check
+# Brána (2.1): kontrola karty smí kartu jen číst. Když čtecí část obsahuje zápis, build neprojde.
+"$PY" "$HERE/kontrola-karty.py" --check
 
 swiftc -O -parse-as-library -target "$(uname -m)-apple-macos14.0" \
   -o "$NEW/Contents/MacOS/ImportKarty" "$HERE/ImportKarty.swift"
@@ -38,7 +40,7 @@ swiftc -O -target "$(uname -m)-apple-macos14.0" -o "$NEW/Contents/MacOS/lr-zavri
 swiftc -O -target "$(uname -m)-apple-macos14.0" -o "$NEW/Contents/MacOS/zavri-aplikace" "$HERE/zavri-aplikace.swift"
 cp "$HERE/napoveda.txt" "$NEW/Contents/Resources/napoveda.txt"
 cp "$ROOT/import-karty.py" "$ROOT/ik_config.py" "$NEW/Contents/Resources/"
-for f in spust-kopii.sh po-kopii.py karta-pripojena.py auto-otevirani.sh auto-import.py lr-spust.py; do
+for f in spust-kopii.sh po-kopii.py karta-pripojena.py auto-otevirani.sh auto-import.py lr-spust.py kontrola-karty.py; do
   cp "$HERE/$f" "$NEW/Contents/Resources/"
   chmod +x "$NEW/Contents/Resources/$f"
 done
@@ -94,6 +96,7 @@ test -x "$APP/Contents/MacOS/lr-zavri"
 test -x "$APP/Contents/MacOS/zavri-aplikace"
 test -s "$APP/Contents/Resources/auto-import.py"
 test -s "$APP/Contents/Resources/lr-spust.py"
+test -s "$APP/Contents/Resources/kontrola-karty.py"
 # lr-zavri na aplikaci, která Lightroom není (Finder), nesmí nic zavřít: kód 3
 FINDER="$(pgrep -x Finder | head -1 || true)"
 if [ -n "$FINDER" ]; then

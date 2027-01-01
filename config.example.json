@@ -8,6 +8,14 @@
 
   "auto_import": false,
 
+  "kontrola_karty": {
+    "tlacitko": true,
+    "vzorku": 640,
+    "delka_kib": 512,
+    "limit_cteni_s": 300,
+    "max_karta_gb": 2200
+  },
+
   "kalendar": {
     "python": "~/google-calendar-venv/bin/python",
     "token": "~/.config/import-karty/token.json",

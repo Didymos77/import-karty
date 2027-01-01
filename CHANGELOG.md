@@ -3,6 +3,30 @@
 All dates are release dates of this public repository. Every new feature is **off by default**;
 a 1.4.0 config keeps working unchanged.
 
+## 2.1.0 (2027-01-01)
+
+- **Card health check** (*Zkontrolovat kartu*, Cmd+T, new `app/kontrola-karty.py`): reads a
+  sample of places (default 640 × 512 KiB) spread over the whole card, also in empty space,
+  straight from the raw device, read-only. Green = all readable, red = unreadable places or
+  extremely slow reading (retire the card), orange = did not run. Map of the card, previous result
+  of the same card, history in `~/Library/Application Support/Import karty/kontrola-karty.jsonl`.
+- The raw device is opened by the system tool `authopen` (administrator password in the macOS
+  dialog) and handed over as a read-only descriptor; nothing runs as root, nothing is installed.
+  Missing macOS permissions (*Removable Volumes*, fallback *Full Disk Access*) give an orange
+  sentence and an *Otevřít Nastavení* button for the exact pane. The manual describes honestly
+  what the password grants.
+- Configurable under `kontrola_karty` (`tlacitko`, `vzorku`, `delka_kib`, `limit_cteni_s`,
+  `max_karta_gb`). The button is on by default because it is manual and read-only.
+- Which device may be checked: the same rules as ejecting (destination volume and
+  `chranene_disky` never, no internal disk, no disk image, not on their physical disk).
+- Never at the same time as a copy or plan: the buttons are greyed out and `spust-kopii.sh`
+  refuses to start a copy while the check runs. It never starts by itself; the automatic import
+  keeps a card with nothing new inserted so you can check it.
+- Build gates: `kontrola-karty.py --check` (the reading part has no write flag, no write call, no
+  TRIM/sync ioctl, authopen only read-only) and `auto-import.py --check` extended (a card with
+  nothing new is not ejected, only the app starts the check, the copy refuses to run during a
+  check, protected disks come from the config).
+
 ## 2.0.2 (2027-01-01)
 
 From the first real card with 2.0.1.

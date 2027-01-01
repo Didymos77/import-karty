@@ -1,4 +1,4 @@
-// ImportKarty.swift: Mac aplikace „Import karty“ 2.0, jen obal nad skripty.
+// ImportKarty.swift: Mac aplikace „Import karty“ 2.1, jen obal nad skripty.
 //
 // Logika a pojistky (jen kopie, SHA-256, evidence, kalendář, první běh vyžaduje --od)
 // jsou VÝHRADNĚ ve skriptu. Aplikace jen spouští:
@@ -31,6 +31,13 @@
 //     fotky“ zůstane „Zavřít Lightroom“ (nabidka=zavrit) a Lightroom přijde dopředu.
 //   · "lightroom.tlacitka": true -> nahoře „Lr“ a „Lr deep“ (lr-spust.py lr|deep: spustí
 //     Lightroom Classic a slušně zavře aplikace z "lightroom.pozastavit" / "_deep").
+// 2.1 kontrola zdraví karty: tlačítko „Zkontrolovat kartu“ (Cmd+T) pustí kontrola-karty.py
+//   zkontroluj (jen čtení vzorku míst z /dev/rdiskN; zařízení otevře systémový authopen po
+//   zadání hesla správce v dialogu macOS a předá deskriptor jen pro čtení). Kód 0 zeleně,
+//   1 červeně („kartu vyřaď“), 2 oranžově (neproběhla), 3 chybí souhlas „Vyměnitelné svazky“,
+//   4 macOS otevření pořád odmítá (Plný přístup k disku): oranžová věta + tlačítko „Otevřít
+//   Nastavení“ na přesný panel. Šedé, když běží kopie, plán nebo vysouvání; kopie a plán jsou
+//   šedé, když běží kontrola. "kontrola_karty.tlacitko": false tlačítko skryje.
 // Žádný jazykový model, žádné volání ven.
 // Build: build.sh (swiftc, bez Xcode projektu).
 
@@ -96,6 +103,9 @@ enum Cesty {
     static var lrKonfig: [String: Any] { (konfig["lightroom"] as? [String: Any]) ?? [:] }
     static let autoImport: Bool = env["IMPORT_KARTY_TEST_AUTOIMPORT"] == "1" || (konfig["auto_import"] as? Bool) == true
     static let lrTlacitka: Bool = env["IMPORT_KARTY_TEST_TLACITKA"] == "1" || (lrKonfig["tlacitka"] as? Bool) == true
+    // 2.1: kontrola zdraví karty
+    static let kontrola = env["IMPORT_KARTY_KONTROLA"] ?? scripts + "/kontrola-karty.py"
+    static let kontrolaTlacitko: Bool = ((konfig["kontrola_karty"] as? [String: Any])?["tlacitko"] as? Bool) ?? true
     static var pozastavit: [String] { (lrKonfig["pozastavit"] as? [String]) ?? [] }
     static var pozastavitDeep: [String] { (lrKonfig["pozastavit_deep"] as? [String]) ?? [] }
 }
@@ -209,7 +219,7 @@ enum Vysouvac {
     }
 }
 
-enum Rezim { case nic, plan, kopie }
+enum Rezim { case nic, plan, kopie, kontrola }
 
 @MainActor
 final class Model: ObservableObject {
@@ -217,6 +227,9 @@ final class Model: ObservableObject {
     @Published var vystup = ""
     @Published var vysledek = ""
     @Published var chyba = false
+    @Published var varovani = false                 // oranžově: kontrola karty neproběhla
+    @Published var kontrolaBezi = false
+    @Published var nastaveni: URL?                  // kód 3/4 z kontroly: panel Nastavení, kam kliknout
     @Published var planBezi = false
     @Published var kopieBezi = false
     @Published var rezim: Rezim = .nic
@@ -298,11 +311,13 @@ final class Model: ObservableObject {
     }
 
     func ukazPlan() {
-        guard !planBezi, !kopieBezi else { return }
+        guard !planBezi, !kopieBezi, !kontrolaBezi else { return }
         rezim = .plan
         vystup = "Spouštím plán (nic se nekopíruje) ...\n"
         vysledek = ""
         chyba = false
+        varovani = false
+        nastaveni = nil
         planBezi = true
         let p = Process()
         p.executableURL = URL(fileURLWithPath: Cesty.python)
@@ -346,12 +361,71 @@ final class Model: ObservableObject {
         }
     }
 
+    /// Tlačítko „Zkontrolovat kartu“: jen čtení, logika a pojistky v kontrola-karty.py.
+    func zkontrolujKartu() {
+        obnovKarty()
+        guard !kontrolaBezi, !planBezi, !zamekKopie, !vysouvaSe, !autoBezi, !kartyTed.isEmpty else { return }
+        rezim = .kontrola
+        dotaz = nil
+        vystup = "Kontrola karty: jen čtení, na kartu se nic nezapíše ...\n"
+        vysledek = ""
+        chyba = false
+        varovani = false
+        nastaveni = nil
+        kontrolaBezi = true
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: Cesty.python)
+        p.arguments = ["-u", Cesty.kontrola, "zkontroluj"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = pipe
+        pipe.fileHandleForReading.readabilityHandler = { h in
+            let d = h.availableData
+            guard !d.isEmpty, let s = String(data: d, encoding: .utf8) else { return }
+            Task { @MainActor [weak self] in self?.vystup += s }
+        }
+        p.terminationHandler = { pr in
+            let rc = pr.terminationStatus
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                pipe.fileHandleForReading.readabilityHandler = nil
+                let zbytek = pipe.fileHandleForReading.readDataToEndOfFile()
+                if let s = String(data: zbytek, encoding: .utf8) { self.vystup += s }
+                self.kontrolaBezi = false
+                let posledni = self.vystup.components(separatedBy: "\n")
+                    .last(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })?
+                    .trimmingCharacters(in: .whitespaces) ?? "(kontrola nic nevypsala)"
+                self.vysledek = posledni
+                self.chyba = rc == 1
+                self.varovani = rc != 0 && rc != 1
+                // panely Nastavení (Soukromí): Soubory a složky, Plný přístup k disku
+                if rc == 3 {
+                    self.nastaveni = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
+                } else if rc == 4 {
+                    self.nastaveni = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+                }
+                if Cesty.env["IMPORT_KARTY_TEST_AKCE"] == "kontrola" {
+                    print("KONTROLA: kód \(rc) \(rc == 0 ? "zeleně" : (rc == 1 ? "červeně" : "oranžově")): \(posledni)"
+                          + (self.nastaveni.map { " | tlačítko: \($0.absoluteString)" } ?? ""))
+                    fflush(stdout)
+                }
+            }
+        }
+        do { try p.run() } catch {
+            kontrolaBezi = false
+            vysledek = "Kontrola karty se nespustila: \(error.localizedDescription)"
+            varovani = true
+        }
+    }
+
     func kopiruj(auto: Bool = false) {
-        guard !kopieBezi else { return }
+        guard !kopieBezi, !kontrolaBezi else { return }
         rezim = .kopie
         vystup = auto ? "Zasunutá karta: spouštím kopii sama ...\n" : "Spouštím kopii na pozadí ...\n"
         vysledek = ""
         chyba = false
+        varovani = false
+        nastaveni = nil
         let args = (auto ? ["--auto"] : []) + odArgs
         Task.detached {
             let p = Process()
@@ -446,6 +520,12 @@ final class Model: ObservableObject {
                 : "Zasunutá karta: plán se nespustil, protože běží kopie."
             return
         }
+        if kontrolaBezi {
+            autoInfo = Cesty.autoImport
+                ? "Zasunutá karta: kopie se nespustila, protože běží kontrola karty. Pusť ji po ní tlačítkem „Kopírovat“."
+                : "Zasunutá karta: plán se nespustil, protože běží kontrola karty."
+            return
+        }
         if planBezi {
             if Cesty.autoImport {
                 kopieCeka = true
@@ -481,7 +561,7 @@ final class Model: ObservableObject {
     /// Tlačítko „Vysunout kartu“: všechny zasunuté karty, kdykoli mimo kopii a plán.
     func vysunVse() {
         obnovKarty()
-        guard !zamekKopie, !planBezi, !vysouvaSe, !autoBezi else { return }
+        guard !zamekKopie, !planBezi, !vysouvaSe, !kontrolaBezi, !autoBezi else { return }
         dotaz = nil
         let karty = kartyTed
         if karty.isEmpty {
@@ -781,6 +861,7 @@ final class Model: ObservableObject {
             .trimmingCharacters(in: .whitespaces) ?? "(skript nic nevypsal)"
         vysledek = predpona + posledni
         chyba = kod != 0 || posledni.contains("NEmaž") || posledni.hasPrefix("CHYBA")
+        varovani = false
     }
 }
 
@@ -812,24 +893,32 @@ struct ImportView: View {
             }
             HStack(spacing: 12) {
                 Button("Ukaž plán") { m.ukazPlan() }
-                    .disabled(m.planBezi || m.kopieBezi)  // plán uprostřed kopie by mátl
+                    .disabled(m.planBezi || m.kopieBezi || m.kontrolaBezi)  // plán uprostřed kopie by mátl
                     .keyboardShortcut("p")
                 Button("Kopírovat") { m.kopiruj() }
-                    .disabled(m.kopieBezi || m.planBezi)
+                    .disabled(m.kopieBezi || m.planBezi || m.kontrolaBezi)
                     .keyboardShortcut("k")
                 Text("od dne:")
                 TextField("jen poprvé, např. 15.12.", text: $m.od)
                     .frame(width: 180)
                 Button(m.kartyTed.count > 1 ? "Vysunout karty" : "Vysunout kartu") { m.vysunVse() }
-                    .disabled(m.zamekKopie || m.planBezi || m.vysouvaSe || m.autoBezi || m.kartyTed.isEmpty)
+                    .disabled(m.zamekKopie || m.planBezi || m.vysouvaSe || m.kontrolaBezi || m.autoBezi || m.kartyTed.isEmpty)
                     .keyboardShortcut("e")
                     .help(m.zamekKopie ? "Běží kopie, vysunout půjde po jejím konci."
                           : (m.autoBezi ? "Kartu vysune automat sám, hned po kopii."
                           : (m.kartyTed.isEmpty ? (m.autoVysunuto.isEmpty ? "Žádná karta není zasunutá." : "Karta už je vysunutá, můžeš ji vytáhnout.")
                              : "Bezpečně vysune zasunuté karty (cílový ani jiný chráněný disk nikdy).")))
+                if Cesty.kontrolaTlacitko {
+                    Button("Zkontrolovat kartu") { m.zkontrolujKartu() }
+                        .disabled(m.zamekKopie || m.planBezi || m.vysouvaSe || m.kontrolaBezi || m.autoBezi || m.kartyTed.isEmpty)
+                        .keyboardShortcut("t")
+                        .help(m.zamekKopie ? "Běží kopie, kontrolovat půjde po jejím konci."
+                              : (m.kartyTed.isEmpty ? "Žádná karta není zasunutá."
+                                 : "Přečte vzorek míst po celé kartě (jen čtení). Heslo správce chce systémové okno „authopen“."))
+                }
                 Spacer()
-                if m.planBezi || m.kopieBezi { ProgressView().controlSize(.small) }
-                Text(m.kopieBezi ? "kopie běží" : (m.planBezi ? "plán běží" : ""))
+                if m.planBezi || m.kopieBezi || m.kontrolaBezi { ProgressView().controlSize(.small) }
+                Text(m.kopieBezi ? "kopie běží" : (m.planBezi ? "plán běží" : (m.kontrolaBezi ? "kontrola běží" : "")))
                     .foregroundStyle(.secondary)
             }
             HStack {
@@ -871,7 +960,7 @@ struct ImportView: View {
                     if m.autoBezi { ProgressView().controlSize(.small) }
                     Text(m.vysledek)
                         .font(.headline)
-                        .foregroundStyle(m.autoBezi ? Color.primary : (m.chyba ? Color.red : Color.green))
+                        .foregroundStyle(m.autoBezi ? Color.primary : (m.chyba ? Color.red : (m.varovani ? Color.orange : Color.green)))
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -912,6 +1001,17 @@ struct ImportView: View {
                         Text("· " + k).foregroundStyle(.secondary).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                }
+            }
+            // 2.1: kontrola karty s kódem 3/4 (chybí souhlas macOS): tlačítko na přesný panel
+            if let u = m.nastaveni {
+                HStack(spacing: 10) {
+                    Button("Otevřít Nastavení") { NSWorkspace.shared.open(u) }
+                    Text(u.absoluteString.hasSuffix("AllFiles")
+                         ? "V seznamu zapni Import karty (chybí-li, přidej ji tlačítkem +). Pak znovu „Zkontrolovat kartu“."
+                         : "Rozbal Import karty a zapni „Vyměnitelné svazky“. Pak znovu „Zkontrolovat kartu“.")
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             // Po kopii: Lightroom, karta zakázky, červená složka (po-kopii.py + plugin Import karty)
@@ -986,6 +1086,7 @@ struct Hlavni: View {
             case "napoveda": zalozka = 1
             case "lr": m.spustLr("lr")
             case "lrdeep": m.spustLr("deep")
+            case "kontrola": DispatchQueue.main.asyncAfter(deadline: .now() + 1) { m.zkontrolujKartu() }
             default: break
             }
             switch Cesty.env["IMPORT_KARTY_TEST_VYSUNOUT_VSE"] {

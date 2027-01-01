@@ -1,4 +1,4 @@
-Import karty 2.0.2: postup
+Import karty 2.1.0: postup
 
 Kopie karty z foťáku na cílový disk (klíč "cil" v ~/.config/import-karty/config.json).
 Po každé změně konfigurace aplikaci zavři a otevři znovu.
@@ -30,7 +30,7 @@ Pojistky automatického importu
 - Zavírá se jen Lightroom, který spustil import, a jen ten se stejným číslem procesu. Zavírá se normálním Quit (i s dialogem zálohy katalogu), bez Apple Events a bez násilného ukončení.
 - Fotky, které mezi importem a zavřením Lightroomu v Lightroomu přesuneš nebo smažeš, nejsou chyba importu. Chybou je jen soubor, který na disku je a v katalogu ne.
 - Katalog se čte jen po zavření Lightroomu a jen pro čtení.
-- Karta bez nových fotek se nevysouvá.
+- Karta bez nových fotek se nevysouvá (třeba kvůli Zkontrolovat kartu).
 
 Tlačítka Lr a Lr deep ("lightroom.tlacitka": true)
 „Lr“ spustí Lightroom Classic a do jeho zavření slušně zavře aplikace z "lightroom.pozastavit". „Lr deep“ navíc zavře "lightroom.pozastavit_deep".
@@ -41,6 +41,16 @@ Vysunout kartu kdykoli
 Tlačítko „Vysunout kartu“ (Cmd+E) vysune všechny zasunuté karty najednou, i bez kopie.
 Cílový disk, disky z "chranene_disky" ani vnitřní disk nevysune nikdy. Vestavěnou čtečku SD karet ano.
 Když běží kopie nebo automat po kopii, je šedé. Když kartu vysunul automat, okno píše „Karta už je vysunutá, můžeš ji vytáhnout.“
+
+Zkontrolovat kartu (Cmd+T, jen ručně)
+Přečte 640 míst rozesetých po celé kartě, i v prázdném místě. Pozná tak kartu, která začíná odcházet, dřív než na ni nafotíš zakázku. Kartu jen čte, nic na ni nezapíše.
+1. Zasuň kartu. Karta s novými fotkami se po automatickém importu vysune, na kontrolu ji zasuň znovu: když na ní nic nového není, aplikace ji nechá zasunutou.
+2. Klikni na „Zkontrolovat kartu“. macOS se zeptá na heslo správce (nebo Touch ID) v systémovém okně „authopen“. Heslo dostane macOS, ne tahle aplikace. authopen otevře kartu jen pro čtení a jen pro tuto kontrolu.
+3. Výsledek: zeleně „karta je v pořádku“, červeně „Kartu vyřaď, nefoť na ni zakázku“, oranžově když kontrola neproběhla. Nad větou je mapa karty: ■ čitelné, ✗ nečitelné.
+4. Když se místo výsledku objeví oranžová věta a tlačítko „Otevřít Nastavení“: klikni na něj, v otevřeném panelu u Import karty zapni přepínač, který věta jmenuje (Vyměnitelné svazky, výjimečně Plný přístup k disku), a dej znovu „Zkontrolovat kartu“.
+Je to vzorek, ne čtení celé karty: zelená znamená „ve vzorku žádná chyba“, ne záruku. Zápis ani padělanou kapacitu netestuje.
+Během kontroly nejde kopírovat ani ukázat plán; během kopie nejde kontrolovat.
+Nastavení: klíč "kontrola_karty" v konfiguraci (počet míst, délka, časový limit; "tlacitko": false tlačítko skryje).
 
 Pole „od dne“
 Vyplňuje se jen úplně poprvé (prázdná evidence), napiš třeba 15.12. Starší snímky se berou za zpracované.
@@ -62,5 +72,6 @@ Automatický import: ~/Library/Logs/import-karty-auto-import.log, stav ~/Library
 Proč se aplikace (ne)otevřela sama: ~/Library/Logs/import-karty-auto.log.
 Lightroom, červená, karta zakázky: ~/Library/Logs/import-karty-po-kopii.log, plugin: ~/Library/Application Support/Import karty/lr-fronta/plugin.log.
 Tlačítka Lr / Lr deep: ~/Library/Logs/import-karty-lr.log.
+Kontrola karty: historie ~/Library/Application Support/Import karty/kontrola-karty.jsonl. „heslo nebylo zadáno“ = dialog authopen zrušen, nic se nečetlo.
 Když po zasunutí karty v Lightroomu bliká tlačítko Import nebo se otevře jeho dialog importu: to je Lightroom, ne tahle aplikace. Vypni v Lightroomu Předvolby > Obecné > „Zobrazit dialog importu po rozpoznání paměťové karty“.
 Když Lightroom po přidání fotek pípne nebo zahraje zvuk: Předvolby > Obecné > zvuk po dokončení importu nastav na „Žádný zvuk“.
