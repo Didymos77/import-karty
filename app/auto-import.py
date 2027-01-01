@@ -91,7 +91,9 @@ LR_SPUST = E.get("IMPORT_KARTY_LR_SPUST", "")
 # každém buildu znovu). lr-zavri (lr-zavri.swift, build.sh ho dá do Contents/MacOS):
 # NSRunningApplication.terminate() = normální Quit, dialog zálohy katalogu funguje dál.
 LR_ZAVRI_VYCHOZI = os.path.normpath(os.path.join(HERE, "..", "MacOS", "lr-zavri"))
-LR_ZAVRI = E.get("IMPORT_KARTY_LR_ZAVRI", LR_ZAVRI_VYCHOZI)
+# shlex.quote: cesta vede přes „Import karty.app“ (mezera) a volání pomocníka se dělí shlex.split;
+# bez uvozovek vzniklo „/Applications/Import“ a zavření Lightroomu padalo (hlídač zmizel potichu).
+LR_ZAVRI = E.get("IMPORT_KARTY_LR_ZAVRI", shlex.quote(LR_ZAVRI_VYCHOZI))
 VOLBA = os.path.join(AUTO_DIR, "auto-volba.txt")   # píše aplikace: id=<START>, volba=zavrit|prohlizet
 VOLUMES = E.get("IMPORT_KARTY_VOLUMES", "/Volumes")
 # Svazek cíle a chráněné disky (stejný zdroj jako karta-pripojena.py a aplikace: konfigurace)
@@ -795,7 +797,16 @@ def main():
             oznam(st.veta, True)
             return 1
     if prikaz == "cekej":
-        return cekej()
+        try:
+            return cekej()
+        except Exception as e:   # hlasitě: hlídač nesmí zmizet potichu
+            log("PÁD hlídače: {!r}".format(e))
+            st = Stav.nacti()
+            if st.id:
+                st.konec("chyba", "Nesedí: hlídač automatického importu spadl ({}). Lightroom zavři sám, "
+                         "log ~/Library/Logs/import-karty-auto-import.log.".format(e))
+                oznam(st.veta, True)
+            return 1
     if prikaz == "stav":
         if os.path.exists(STAV):
             print(open(STAV, encoding="utf-8").read())
